@@ -54,7 +54,7 @@ ALLOWED = {
     "ver_embudo_comercial_maduro": ("/api/v1/metricas/cohortes/maduras", {}),
     "embudo_closing":              ("/api/v1/closing/embudo", {}),
     "metricas_closers":            ("/api/v1/closing/closers", {}),
-    "ver_rendimiento_anuncios":    ("/api/v1/ads/estadisticas/anuncios", {"limite": "200"}),
+    "ver_rendimiento_anuncios":    ("/api/v1/ads/estadisticas/anuncios", {"limite": "100"}),
     "ver_cuadrante_retencion":     ("/api/v1/ads/estadisticas/retencion", {}),
     # --- estado actual / sin rango: se piden una vez por corrida ---
     "ver_mrr_activo":              ("/api/v1/metricas/mrr", {}),
@@ -65,7 +65,7 @@ ALLOWED = {
     "detectar_fatiga_adsets":      ("/api/v1/metricas/conjuntos-anuncios/fatigados", {}),
     "listar_campanas_meta":        ("/api/v1/ads/campanas", {}),
     "listar_incidentes_meta":      ("/api/v1/ads/incidentes", {"limite": "50"}),
-    "listar_cobros_pendientes":    ("/api/v1/cobros/cobros", {"estado": "pendiente", "limite": "200"}),
+    "listar_cobros_pendientes":    ("/api/v1/cobros/cobros", {"estado": "pendiente", "limite": "100"}),
     "contar_leads_por_etapa":      ("/api/v1/crm/estadisticas/leads", {}),
     "reuniones_proximas":          ("/api/v1/crm/reuniones/proximas", {"dias": "7"}),
     "tiempo_primer_contacto":      ("/api/v1/crm/primer-contacto", {"dias": "28"}),
@@ -210,41 +210,64 @@ def fmt(v):
     return f"{v:,}" if isinstance(v, int) else str(v)
 
 
+def cel(v):
+    """Valor seguro para una celda de tabla markdown (sin | ni saltos de línea)."""
+    if isinstance(v, (dict, list)):
+        return "…"
+    return fmt(v).replace("|", "/").replace("\n", " ")
+
+
 def variacion(actual, previo):
     if actual is None or previo in (None, 0):
         return "sin dato"
     return f"{(actual - previo) / abs(previo) * 100:+.1f}%"
 
 
-# Resumen ejecutivo: cada fila busca por regex en las rutas devueltas por la operación y MUESTRA
-# la ruta usada, para que se pueda auditar. Si no hay coincidencia: "sin dato" (nunca 0).
+# Resumen ejecutivo: rutas EXACTAS verificadas en la primera corrida real (2026-12-12).
+# Si una ruta no existe en la respuesta, se muestra "sin dato" (nunca 0).
+T = "resultado.totales."
 RESUMEN = [
-    ("Inversión publicitaria (USD)", "resumir_marketing_periodo", r"(^|\.)gasto"),
-    ("Impresiones", "resumir_marketing_periodo", r"impresiones"),
-    ("Clics de enlace", "resumir_marketing_periodo", r"clics.*(link|enlace)"),
-    ("Visitas a landing (píxel)", "resumir_marketing_periodo", r"landing"),
-    ("Plays del VSL", "resumir_marketing_periodo", r"vsl|plays"),
-    ("Reuniones 1", "resumir_marketing_periodo", r"reuniones"),
-    ("Cierres", "resumir_marketing_periodo", r"cierres"),
-    ("CAC", "resumir_marketing_periodo", r"(^|\.)cac"),
-    ("Vendido (contratado)", "ver_revenue_periodo", r"sold|vendido|firmado"),
-    ("Cash cobrado", "ver_revenue_periodo", r"cash|cobrado"),
-    ("Pendiente de cobrar", "ver_revenue_periodo", r"outstanding|pendiente"),
-    ("ROAS sobre cash", "ver_revenue_periodo", r"roas.*cash"),
-    ("ROAS sobre contratado", "ver_revenue_periodo", r"roas.*(sold|vendido)"),
-    ("Agendas según Meta", "comparar_agendas_meta_crm", r"meta"),
-    ("Agendas según CRM", "comparar_agendas_meta_crm", r"crm"),
+    ("Inversión publicitaria Meta (USD)", "metricas_negocio", T + "meta_inversion_usd"),
+    ("Impresiones", "metricas_negocio", T + "meta_impresiones"),
+    ("Clics de enlace", "metricas_negocio", T + "meta_clics_link"),
+    ("Visitas a landing", "metricas_negocio", T + "landing_visitas"),
+    ("Visitantes únicos de landing (suma diaria)", "metricas_negocio", T + "landing_visitantes"),
+    ("Plays del VSL", "metricas_negocio", T + "vsl_plays"),
+    ("Leads nuevos", "metricas_negocio", T + "leads_nuevos"),
+    ("Agendas creadas", "metricas_negocio", T + "agendas_creadas"),
+    ("R1 programadas", "metricas_negocio", T + "j1_programadas"),
+    ("R1 realizadas", "metricas_negocio", T + "j1_realizadas"),
+    ("R1 no-show", "metricas_negocio", T + "j1_noshow"),
+    ("R1 sin marcar", "metricas_negocio", T + "j1_sin_marcar"),
+    ("R2 realizadas", "metricas_negocio", T + "j2_realizadas"),
+    ("Cierres (ganados)", "metricas_negocio", T + "ganados"),
+    ("Vendido / contratado (USD)", "ver_revenue_periodo", "resultado.sold_usd"),
+    ("Cash cobrado (USD)", "ver_revenue_periodo", "resultado.cash_cobrado_usd"),
+    ("Pendiente de cobrar (USD)", "ver_revenue_periodo", "resultado.outstanding_usd"),
+    ("CAC (USD)", "ver_revenue_periodo", "resultado.cac_usd"),
+    ("ROAS sobre cash", "ver_revenue_periodo", "resultado.roas_cash"),
+    ("ROAS sobre contratado", "ver_revenue_periodo", "resultado.roas_sold"),
+    ("CTR de enlace (%)", "resumir_marketing_periodo", "resultado.meta.ctr_link_pct"),
+    ("CPC (USD)", "resumir_marketing_periodo", "resultado.meta.cpc_usd"),
+    ("CPM (USD)", "resumir_marketing_periodo", "resultado.meta.cpm_usd"),
+    ("Costo por landing view (USD)", "resumir_marketing_periodo", "resultado.meta.costo_por_landing_view_usd"),
+    ("Agendas según Meta", "comparar_agendas_meta_crm", "resultado.agendas_segun_meta"),
+    ("Agendas según CRM", "comparar_agendas_meta_crm", "resultado.agendas_segun_crm"),
 ]
 
 
-def buscar(resp, patron):
-    if not resp or "json" not in resp:
+def buscar(resp, ruta):
+    """Valor en la ruta exacta (a.b.c) o (None, None). None dentro de la respuesta = sin dato."""
+    if not resp or "json" not in resp or resp.get("status") != 200:
         return None, None
-    rx = re.compile(patron, re.I)
-    for ruta, val in hojas_numericas(resp["json"]):
-        if rx.search(ruta):
-            return ruta, val
-    return None, None
+    cur = resp["json"]
+    for k in ruta.split("."):
+        if not isinstance(cur, dict) or k not in cur:
+            return None, None
+        cur = cur[k]
+    if isinstance(cur, bool) or not (cur is None or isinstance(cur, (int, float))):
+        return None, None
+    return ruta, cur
 
 
 # ----------------------------------------------------------------------------- reporte
@@ -299,16 +322,16 @@ def construir_reporte(hoy, vent, datos, previo, ahora):
     w("## A. Executive Summary")
     w("| Métrica | Ayer | Últimos 7 días | Últimos 28 días | Mes actual | Fuente (op: ruta) |")
     w("|---|---|---|---|---|---|")
-    for etiqueta, op, patron in RESUMEN:
+    for etiqueta, op, ruta_fija in RESUMEN:
         celdas, fuente = [], ""
         for vk in ("ayer", "ult7", "ult28", "mes_actual"):
-            ruta, val = buscar(datos.get(vk, {}).get(op), patron)
+            ruta, val = buscar(datos.get(vk, {}).get(op), ruta_fija)
             celdas.append(fmt(val))
             fuente = fuente or (f"{op}: {ruta}" if ruta else "")
         w(f"| {etiqueta} | " + " | ".join(celdas) + f" | {fuente or 'sin coincidencia'} |")
     w("")
-    w("Pendiente de implementar con datos reales: MRR, clientes activos, avance hacia USD 30.000 mensuales "
-      "contratados (ver sección B y G).")
+    w("Pendiente: MRR, clientes activos y avance hacia USD 30.000 mensuales contratados (ver B y G). "
+      "El resumen usa rutas fijas verificadas en la primera corrida real.")
     w("")
 
     # --- B
@@ -361,7 +384,7 @@ def construir_reporte(hoy, vent, datos, previo, ahora):
         w("| " + " | ".join(cols) + " |")
         w("|" + "---|" * len(cols))
         for fila in filas:
-            w("| " + " | ".join(fmt(fila.get(c)) if not isinstance(fila.get(c), (dict, list)) else "…" for c in cols) + " |")
+            w("| " + " | ".join(cel(fila.get(c)) for c in cols) + " |")
         w("")
     w("Atribución: los cierres y el cash por anuncio salen del CRM de MaKo (**registrada**, no corroborada). "
       "AGENDA de Meta no equivale a reservas reales; ver `comparar_agendas_meta_crm` en B.")
@@ -379,7 +402,7 @@ def construir_reporte(hoy, vent, datos, previo, ahora):
                 w("| " + " | ".join(cols) + " |")
                 w("|" + "---|" * len(cols))
                 for fila in filas:
-                    w("| " + " | ".join(fmt(fila.get(c)) if not isinstance(fila.get(c), (dict, list)) else "…" for c in cols) + " |")
+                    w("| " + " | ".join(cel(fila.get(c)) for c in cols) + " |")
                 w("")
     w("Cohortes comerciales: usar solo semanas maduras (R1 hace 14 días o más); no comparar con cohortes sin madurar.")
     w("")
@@ -398,12 +421,16 @@ def construir_reporte(hoy, vent, datos, previo, ahora):
             if r.get("status") not in (200, None):
                 n += 1
                 w(f"- Fuente con error ({vk}/{op}): HTTP {r.get('status')} — {r.get('error')}")
-    for vk, ops in datos.items():
-        for op, r in ops.items():
-            if vk in ("ayer", "ult28") and r and "json" in r:
+    vistos = set()
+    for vk in ("ult28", "ayer"):
+        for op, r in datos.get(vk, {}).items():
+            if r and "json" in r:
                 for ruta, txt in avisos(r["json"]):
+                    if txt in vistos:
+                        continue
+                    vistos.add(txt)
                     n += 1
-                    w(f"- Advertencia de MaKo ({vk}/{op}{ruta}): {txt}")
+                    w(f"- Advertencia de MaKo ({op}): {txt}")
     if previo:
         w("")
         w("### Correcciones respecto del reporte anterior")
