@@ -1,27 +1,27 @@
 # Reporte diario — Código Inmobiliario
 
-Extractor de solo lectura para la API de MaKo. Genera un reporte con estructura fija A–G y un CSV con todos los números.
+Extractor de **solo lectura** para la API de MaKo. Genera un reporte Markdown con estructura fija (cabecera, A, bloques 1 a 9 y G) y un CSV largo con todos los números.
 
-## Estado
+## Estado (v2.0)
 
-- Construido a partir del OpenAPI y la referencia de MaKo. **Todavía no se corrió contra datos reales**: la credencial de `hola-mako.com` llega al servidor como `Basic` en vez de `Bearer` y responde 401.
-- Los nombres de campos de las respuestas no están documentados (el OpenAPI las declara como `Lectura` genérica). Por eso el tablero B muestra todas las hojas numéricas tal como llegan, y el resumen A busca por patrón y **muestra la ruta que usó**. Tras la primera corrida real se fijan los campos exactos.
+- Probado contra datos reales de MaKo (corrida del 2026-12-12, ~370 llamadas, ~4 minutos).
+- Fuente principal: el Dashboard de MaKo (`/api/v1/metricas/dashboard/datos`) más las lecturas fijas `metricas_negocio`, `resumen_marketing`, `ingresos`, etc.
+- Los ratios se recalculan siempre desde numerador y denominador. El bloque 1 los contrasta con lo que informa MaKo.
+- Las campañas con «P2P» en el nombre comparten la cuenta publicitaria y se **excluyen** de todo ratio de Código Inmobiliario.
 
 ## Uso
 
 ```bash
-python3 reporte-diario/mako_extract.py --solo-plan   # ventanas y cantidad de llamadas, sin red
-python3 reporte-diario/mako_extract.py               # corrida real
+python3 -I reporte-diario/mako_extract.py --solo-plan                       # ventanas y cantidad de llamadas, sin red
+python3 -I reporte-diario/mako_extract.py                                   # corrida real (hoy, hora Argentina)
+python3 -I reporte-diario/mako_extract.py --previo datos-AAAA-MM-DD.csv     # además detecta correcciones vs. el reporte anterior
 ```
 
-- Solo `GET`, sobre una lista cerrada (`ALLOWED` en el script). Cualquier otra operación lanza error antes de enviar nada.
+- Solo `GET`, sobre una lista cerrada (`OPS` y `SPECS`). Cualquier otra operación lanza error antes de enviar nada. WhatsApp y conversaciones están bloqueados.
 - Envía siempre `User-Agent` y `X-MaKo-Api-Version`. Respeta el límite de 120 pedidos por minuto y el `retry-after`.
-- Fechas en `America/Argentina/Buenos_Aires`, días completos hasta ayer.
-- Token: variable `MAKO_TOKEN` fuera de las sesiones de Claude (en las sesiones lo inyecta el proxy). Nunca se escribe en disco.
-- Salidas en `salidas/AAAA-MM-DD/` (`raw.json`, `reporte.md`, `datos.csv`). Esa carpeta está en `.gitignore` porque puede traer nombres de leads.
+- Token: en las sesiones de Claude lo inyecta el proxy de red; fuera de ellas, variable `MAKO_TOKEN`. Nunca se escribe en disco.
+- Salidas en `salidas/AAAA-MM-DD/` (`reporte.md`, `datos.csv`, `raw.json`). Esa carpeta está en `.gitignore`. `raw.json` incluye datos de leads: **no se sube ni a Drive ni al repositorio**.
+- El pipeline guarda solo IDs y campos operativos; nunca nombres, teléfonos ni emails.
+- Este repositorio es público: no se commitean números del negocio.
 
-## Token recomendado
-
-Un token **detallado** (`mako_pat_…`) con **Solo lectura** en todas las áreas, creado por el administrador del workspace en **API → Tokens**. Así el modo solo lectura queda garantizado por la propia API. Varias de las lecturas son solo para administradores.
-
-Ver `COBERTURA.md` para qué cubre cada sección y qué datos faltan.
+Ver `COBERTURA.md` para qué cubre cada bloque y qué datos faltan.
