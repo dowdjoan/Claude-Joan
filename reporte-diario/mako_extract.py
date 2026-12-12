@@ -259,6 +259,8 @@ GAPS_FIJOS = [
     ("Reservas, cancelaciones y reprogramaciones por fecha", "Solo hay próximas/pasadas/canceladas por persona, sin rango de fechas", "MaKo (pedir operación)"),
     ("Entrega y operaciones (onboarding, bloqueos, entregables, horas)", "Fuera de la API de ventas", "Responsable de entrega"),
     ("Rendimiento de clientes (sección 10)", "Cada token cubre un solo workspace; hace falta un token por cliente", "JuanFran"),
+    ("Resultados por vendedor con nombre real (JuanFran, Joan, Charly, Martín)",
+     "Por HTTP, `consultar_datos_dashboard` devuelve las personas como «Closer 1» y no deja filtrar por nombre; se verifica en la primera corrida real si `metricas_closers` trae nombres", "MaKo / JuanFran"),
     ("Alcance único y frecuencia", "No aparecen en las operaciones de rango; verificar en el catálogo del Dashboard", "MaKo"),
     ("Desglose por conjunto de anuncios con métricas", "Las operaciones por conjunto son en vivo (costo externo) y no están en la lista cerrada", "MaKo / decidir"),
     ("Retención de MRR, churn, LTV, renovaciones", "Hay MRR actual y suscripción por lead; sin historial de altas/bajas", "MaKo / Eva"),

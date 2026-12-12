@@ -38,6 +38,7 @@ Leyenda de rango: **R** = acepta `desde`/`hasta` (sirve para las 8 ventanas del 
 | Orgánico de Instagram | `ver_rendimiento_redes` consulta Instagram en vivo (costo `externo`). Se puede habilitar si lo aprobás | JuanFran |
 | Booking UID de Cal.com | La agenda de MaKo usa Calendly y Google Calendar | Joan |
 | Cancelaciones y reprogramaciones por fecha | Solo `cuales=canceladas` por persona, sin rango | MaKo |
+| Resultados por vendedor con nombre real | Por HTTP, `consultar_datos_dashboard` anonimiza personas («Closer 1») y no filtra por nombre. Se verifica en la primera corrida si `metricas_closers` trae nombres reales | MaKo / JuanFran |
 | Alcance único y frecuencia por campaña | No están en las operaciones de rango; verificar en el catálogo del Dashboard | MaKo |
 | Métricas por conjunto de anuncios | `listar_conjuntos_meta` es en vivo (`externo`) y solo trae estado | decidir |
 | Entrega y operaciones (sección 09) | Fuera de la API comercial | Responsable de entrega |
