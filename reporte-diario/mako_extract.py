@@ -21,6 +21,7 @@ Salidas en salidas/AAAA-MM-DD/: reporte.md, datos.csv (formato largo) y raw.json
 """
 import argparse
 import csv
+import math
 import json
 import os
 import re
@@ -485,7 +486,7 @@ def extraer(cli, D, hoy):
         D.w[w] = {}
         ds, hs = d.isoformat(), h.isoformat()
         for sid, spec in SPECS.items():
-            if w == "ayer_previo" and spec["nivel"] != "kpi":
+            if w == "ayer_previo" and spec["nivel"] != "kpi" and sid != "meta_campana":
                 continue
             r = cli.dash(spec, ds, hs)
             revisar_401(r)
@@ -514,7 +515,7 @@ def extraer_pipeline(cli, D):
         if res.get("omitidos"):
             D.notas.append(f"Banda {banda}: {res['omitidos']} leads quedaron fuera del límite de 500")
         for l in res.get("leads", []):
-            leads.append({"id": l.get("id"), "banda": banda, "etapa": l.get("etapa_label") or l.get("etapa"),
+            leads.append({"id": l.get("id"), "banda": banda, "etapa": l.get("etapa_label") or l.get("etapa"), "etapa_key": l.get("etapa"),
                           "estado": l.get("estado"), "closer": l.get("closer"), "setter": l.get("setter"),
                           "alta": (l.get("created_at") or "")[:10], "monto_cierre_usd": l.get("monto_cierre_usd"),
                           "cobrado_usd": l.get("total_cobrado_usd"), "falta_cobrar_usd": l.get("falta_cobrar_usd")})
@@ -680,6 +681,14 @@ def bloque_validacion(D, MET, hoy):
         am = D.op_json(w, "agendas_meta_crm") or {}
         cons.append(chk(f"AGENDA {w}: Meta (campañas CI) {fnum(ci(D,w,'agendas'))} · Meta (cuenta) {fnum(D.tot(w,'meta_total','agendas'))} · MaKo «según Meta» {fnum(n(am.get('agendas_segun_meta')))} · CRM «según CRM» {fnum(n(am.get('agendas_segun_crm')))} · agendas creadas {fnum(n(tt.get('agendas_creadas')))} · R1 programadas {fnum(n(tt.get('j1_programadas')))}",
                         "Meta mide eventos del píxel; el CRM mide reuniones. Sin Booking UID vinculado NO están conciliadas aunque se parezcan", "NO CONCILIADO"))
+        cie = rep(D, w, "t", "ganados")
+        cons.append(chk(f"Cierres {w}: MaKo cuenta {fnum(cie)} (leads con fecha de cierre en la etapa «Calificado», clave interna `ganado`) · leads hoy en etapa «Cerrados»: {n_etapa(D, 'Cerrados')} (stock)",
+                        "no se sabe cuál de las dos etapas representa la venta cerrada del negocio; el reporte no la elige", "NO CONCILIADO"))
+        g_anu = suma(a["gasto"] for a in anuncios_unidos(D, w) if not es_p2p(a["campana"] or ""))
+        g_ci = ci(D, w, "gasto")
+        if g_anu is not None and g_ci is not None:
+            cons.append(chk(f"Suma de anuncios CI {w}: {fnum(g_anu,'usd')} vs inversión de campañas CI {fnum(g_ci,'usd')}",
+                            "los anuncios sin campaña conocida se asumen de CI: la suma debe coincidir", "OK" if abs(g_anu - g_ci) < 0.5 else "REVISAR"))
         # cobertura de filas
         for spec in ("meta_campana", "meta_conjunto", "meta_anuncio", "crm_anuncio", "crm_closer"):
             t = D.t(w, spec)
@@ -923,11 +932,11 @@ def bloque_landing(D, MET):
         L += ["", "Por fuente de tráfico:", ""] + tabla_md(["Origen", "Visitas", "Visitantes únicos"],
               [[recortar(f["k"], 40), fnum(f["v"].get("visitas")), fnum(f["v"].get("visitantes"))] for f in D.filas(w, "visitas_origen")])
         vsl = D.filas(w, "vsl_video")
-        L += ["", "VSL por video (play rate = espectadores ÷ personas con eventos del video):", ""]
-        L += tabla_md(["Video", "Eventos", "Reproducciones", "Personas", "Espectadores", "Play rate", "Agendaron"],
+        L += ["", "VSL por video (personas y espectadores se miden solo entre quienes generaron eventos de ese video; «(sin dato)» agrupa eventos de página sin video asociado; "
+              "el play rate global está en el bloque 2):", ""]
+        L += tabla_md(["Video", "Eventos", "Reproducciones", "Personas", "Espectadores", "Agendaron"],
               [[recortar(f["k"], 44), fnum(f["v"].get("eventos")), fnum(f["v"].get("reproducciones")), fnum(f["v"].get("personas")),
-                fnum(f["v"].get("espectadores")), fnum(div(f["v"].get("espectadores"), f["v"].get("personas"), 100), "pct"),
-                fnum(f["v"].get("agendaron"))] for f in vsl])
+                fnum(f["v"].get("espectadores")), fnum(f["v"].get("agendaron"))] for f in vsl])
         L += ["", "Retención de la VSL por video (tasas = personas que pasaron ÷ medidos):", ""]
         L += tabla_md(["Video", "Arrancaron", "Medidos", "25%", "50%", "75%", "Final", "% 25", "% 50", "% 75", "% final"],
               [[recortar(f["k"], 44), fnum(f["v"].get("arrancaron")), fnum(f["v"].get("medidos")), fnum(f["v"].get("pasaron_25")),
@@ -993,7 +1002,9 @@ def bloque_funnel(D, MET):
         fila("Cierres registrados (fecha de cierre)", tt("ganados")),
     ]
     L += tabla_md(cab, filas)
-    L += ["", "«sin dato» = MaKo no lo registra o no lo expone: cancelaciones y reprogramaciones (la fecha de reunión se pisa al reagendar y una "
+    L += ["", f"Stock actual (no es un flujo): {n_etapa(D, 'Calificado')} leads en la etapa «Calificado» (clave interna `ganado`, la que MaKo cuenta como cierre) y {n_etapa(D, 'Cerrados')} en la etapa «Cerrados». "
+          "No está confirmado cuál de las dos representa una venta cerrada; la fila «Cierres registrados» usa solo la primera.", "",
+          "«sin dato» = MaKo no lo registra o no lo expone: cancelaciones y reprogramaciones (la fecha de reunión se pisa al reagendar y una "
           "reunión cancelada deja la fecha vacía), ofertas presentadas, aceptaciones y pendientes de calificación. "
           "Pedir a Joan/closers que lo registren en el CRM.", ""]
     # conversiones
@@ -1057,6 +1068,12 @@ def ultimo_y_proximo(l, hoy):
     return ult, nxt, bool(prox)
 
 
+def n_etapa(D, label):
+    if not D.pipeline:
+        return "sin dato"
+    return len([l for l in D.pipeline if l.get("etapa") == label])
+
+
 def banderas_pipeline(D, hoy):
     """Listas de IDs que necesitan atención (solo leads con estado «abierto»)."""
     ab = [l for l in D.pipeline if l.get("estado") == "abierto"]
@@ -1090,14 +1107,15 @@ def bloque_pipeline(D, hoy):
             sin_resp.append(l["id"])
         if l.get("calificado") is True and not hay:
             calif_sin_prox.append(l["id"])
-        filas.append([l["id"], resp, l["etapa"], l.get("estado") or "sin dato", calif, "sin dato", "sin dato",
-                      fnum(n(l.get("monto_cierre_usd")), "usd") if l.get("monto_cierre_usd") is not None else "sin venta aceptada",
+        filas.append([l["id"], resp, f"{l['etapa']} [{l.get('etapa_key')}]", l.get("estado") or "sin dato", calif, "sin dato", "sin dato",
+                      fnum(n(l.get("monto_cierre_usd")), "usd") if l.get("monto_cierre_usd") is not None else "sin monto cargado",
                       l.get("motivo_perdida") or "sin dato", ult, prox, l.get("fecha_j1") or "sin dato", l.get("origen") or "sin dato"])
     L += tabla_md(["ID", "Responsable", "Etapa", "Estado CRM", "Calificación", "Oferta presentada", "Valor potencial", "Venta aceptada (USD)", "Objeción / motivo",
                    "Última actividad registrada", "Próximo paso", "Fecha R1", "Origen"], filas)
-    L += ["", f"- Leads con estado **«ganado»** en el CRM: {len(fl['ganados'])} {fl['ganados'][:25]}; con monto de cierre cargado: {len(fl['con_monto'])}. "
-          "Si hay ganados sin monto, MaKo no los cuenta como venta (cierres = 0): hay que cargar el monto o aclarar qué significa «ganado» en este CRM.",
-          f"- Abiertas **sin próximo paso registrado**: {len(fl['sin_prox'])} {fl['sin_prox'][:25]} (de ellas calificadas: {len(fl['calif_sin_prox'])} {fl['calif_sin_prox'][:25]})",
+    L += ["", f"- Leads con estado interno **«ganado»**: {len(fl['ganados'])} {fl['ganados'][:25]}; con monto de cierre cargado: {len(fl['con_monto'])}. "
+          "En este CRM la clave interna `ganado` se muestra como etapa «Calificado»: MaKo cuenta como «cierre» lo que pasa a esa etapa. "
+          f"Leads hoy en la etapa «Cerrados» (clave `st1`): {n_etapa(D, 'Cerrados')}. Qué significa cada una para el negocio **no está confirmado** (pregunta abierta para JuanFran/Joan).",
+          f"- Abiertas **sin próximo paso registrado**: {len(fl['sin_prox'])} {fl['sin_prox'][:25]} (MaKo no tiene campo de «próximo paso»: solo hay hitos con fecha, así que este número es estructural; de ellas calificadas: {len(fl['calif_sin_prox'])} {fl['calif_sin_prox'][:25]})",
           f"- Abiertas **sin responsable** (ni closer ni setter): {len(fl['sin_resp'])} {fl['sin_resp'][:25]}",
           f"- Abiertas con **fecha de R1 pasada y asistencia sin marcar**: {len(fl['r1_vencida'])} {fl['r1_vencida'][:25]}"]
     tv = D.est_json("tareas_vencidas")
@@ -1114,7 +1132,9 @@ def bloque_pipeline(D, hoy):
 def bloque_economia(D, MET):
     L = ["", "## 7. Economía del negocio", ""]
     L.append("**Lo que sigue es lo registrado en MaKo, no las ventas reales.** Si MaKo muestra 0 cierres, significa «0 registrados»: "
-             "las ventas que se cierran fuera del CRM no aparecen. Egresos, margen y beneficio neto: **pendientes de Eva**.")
+             "las ventas que se cierran fuera del CRM, o que están en una etapa que MaKo no cuenta como cierre, no aparecen. "
+             f"Hoy hay {n_etapa(D, 'Cerrados')} leads en la etapa «Cerrados» y {n_etapa(D, 'Calificado')} en «Calificado» (la que MaKo cuenta como cierre), "
+             "sin monto cargado en ninguno. Egresos, margen y beneficio neto: **pendientes de Eva**.")
     L.append("")
     ws = [w for w in VENTANAS_TABLERO if w in D.vent]
     cab = ["Concepto (USD)"] + [ETIQ[w] for w in ws]
@@ -1187,10 +1207,12 @@ def bloque_alertas(D, MET, hoy, correcciones):
          "Observaciones sobre números, con su volumen. No se declaran causas ni cuellos de botella: eso requiere más evidencia."]
     # 1. cinco cambios
     cand = []
-    EXCL = {"gasto_p2p", "gasto_cuenta"}
+    # No se rankean: cohortes por alta que aún no maduraron, stocks y datos de otra unidad de negocio
+    EXCL = {"gasto_p2p", "gasto_cuenta", "asist_alta", "calif_alta", "cierres_alta", "conv_asist", "conv_calif", "conv_agenda", "pendiente"}
     for m_ in METRICAS:
         if m_["clave"] in EXCL:
             continue
+        fam = "vsl" if m_["clave"].startswith(("vsl", "ret_", "play", "tasa_final")) else m_["clave"]
         for w, p in (("ult7", "ult7_previos"), ("ult28", "ult28_previos")):
             a, num_a, den_a = MET[m_["clave"]][w]
             b, num_b, den_b = MET[m_["clave"]][p]
@@ -1199,24 +1221,28 @@ def bloque_alertas(D, MET, hoy, correcciones):
             if den_a is not None or den_b is not None:           # ratio: exige base en el denominador
                 if (den_a or 0) < 5 or (den_b or 0) < 5:
                     continue
+                base = min(den_a, den_b)
             elif m_["fmt"] == "usd":
                 if abs(b) < 30:
                     continue
+                base = max(abs(a), abs(b))
             elif abs(b) < 3:
                 continue
+            else:
+                base = max(abs(a), abs(b))
             ch = (a - b) / abs(b) * 100
             if abs(ch) >= 20:
-                cand.append((abs(ch), m_, w, a, b, ch))
+                cand.append((abs(ch) * math.log10(1 + base), m_, w, a, b, ch, fam))
     cand.sort(key=lambda x: -x[0])
     vistos, filas = set(), []
-    for _, m_, w, a, b, ch in cand:
-        if (m_["clave"]) in vistos:
+    for _, m_, w, a, b, ch, fam in cand:
+        if fam in vistos:
             continue
-        vistos.add(m_["clave"])
+        vistos.add(fam)
         filas.append([m_["etiqueta"], ETIQ[w], fnum(a, m_["fmt"]), fnum(b, m_["fmt"]), f"{ch:+.1f}%"])
         if len(filas) == 5:
             break
-    L += ["", "### Los cinco cambios más relevantes (cambio ≥ 20%; conteos con base ≥ 3, montos ≥ USD 30, ratios con denominador ≥ 5)", ""]
+    L += ["", "### Los cinco cambios más relevantes (cambio ≥ 20%; conteos con base ≥ 3, montos ≥ USD 30, ratios con denominador ≥ 5; ordenados por tamaño del cambio ponderado por volumen; las cohortes por alta que aún no maduraron no se rankean; una sola métrica por familia)", ""]
     L += tabla_md(["Métrica", "Ventana", "Actual", "Previo", "Cambio"], filas) if filas else ["Ningún cambio supera el umbral con base suficiente."]
     # 2. pérdida de volumen
     L += ["", "### Etapas con mayor pérdida de volumen (28 días, por alta; cohortes recientes inmaduras)", ""]
@@ -1251,7 +1277,7 @@ def bloque_alertas(D, MET, hoy, correcciones):
     # 4. oportunidades
     L += ["", "### Oportunidades que necesitan atención", ""]
     fl = banderas_pipeline(D, hoy)
-    L += [f"- Leads «ganado» sin monto de cierre cargado: {len([i for i in fl['ganados'] if i not in fl['con_monto']])} {fl['ganados'][:20]}",
+    L += [f"- Leads con estado interno «ganado» (etapa «Calificado») sin monto de cierre cargado: {len([i for i in fl['ganados'] if i not in fl['con_monto']])} {fl['ganados'][:20]}; leads en etapa «Cerrados»: {n_etapa(D, 'Cerrados')}",
           f"- Abiertas sin próximo paso registrado: {len(fl['sin_prox'])} {fl['sin_prox'][:20]}",
           f"- Abiertas sin responsable: {len(fl['sin_resp'])} {fl['sin_resp'][:20]}",
           f"- R1 con fecha pasada y asistencia sin marcar (leads abiertos): {len(fl['r1_vencida'])} {fl['r1_vencida'][:20]}",
@@ -1268,10 +1294,13 @@ def bloque_alertas(D, MET, hoy, correcciones):
     L += ["", "### Inconsistencias respecto del reporte anterior", ""]
     if correcciones is None:
         L.append("No se cargó el reporte anterior (`--previo`): no se pueden detectar correcciones hoy.")
-    elif not correcciones:
-        L.append("Sin diferencias en los valores del día comparable.")
+    elif correcciones["estado"] != "ok":
+        L.append(f"**No comparable**: {correcciones['msg']}. No se afirma que no haya correcciones.")
+    elif not correcciones["dif"]:
+        L.append(f"Sin diferencias: se compararon {correcciones['comparadas']} métricas del día {correcciones['dif'] and '' or ''}anterior contra lo que MaKo devuelve hoy para ese mismo día.")
     else:
-        L += tabla_md(["Métrica", "Decía el reporte anterior", "Ahora", "Día"], correcciones[:40])
+        L += [f"Se compararon {correcciones['comparadas']} métricas; {len(correcciones['dif'])} cambiaron respecto de lo que decía el reporte anterior (no se pisó el histórico):", ""]
+        L += tabla_md(["Métrica", "Decía el reporte anterior", "Ahora", "Día"], correcciones["dif"][:40])
     al = D.validacion["alertas"] if hasattr(D, "validacion") else []
     if al:
         L += ["", "Diferencias internas de hoy (bloque 1): " + "; ".join(al[:6])]
@@ -1314,6 +1343,9 @@ def bloque_faltantes(D):
 # ----------------------------------------------------------------------------- CSV y correcciones
 def filas_csv(D, MET):
     rows = []
+    for w, (d, h) in D.vent.items():
+        rows.append([w, "ventana", "fechas", "periodo", "desde", str(d), "", ""])
+        rows.append([w, "ventana", "fechas", "periodo", "hasta", str(h), "", ""])
     for m_ in METRICAS:
         for w, (val, num, den) in MET[m_["clave"]].items():
             rows.append([w, "metrica", m_["bloque"], m_["clave"], "valor", "" if val is None else val, "" if num is None else num, "" if den is None else den])
@@ -1336,15 +1368,27 @@ def filas_csv(D, MET):
 
 
 def correcciones_vs_previo(ruta_previo, rows_hoy):
-    """Compara el «ayer» del reporte anterior con el «ayer_previo» de hoy, solo métricas."""
-    if not ruta_previo or not Path(ruta_previo).exists():
+    """Compara el «ayer» del reporte anterior con el «ayer_previo» de hoy (mismo día, vuelto a pedir).
+    -> None (sin archivo) o {"estado": "ok"|"no_comparable", "msg", "dif": [...], "comparadas": n}"""
+    if not ruta_previo:
         return None
-    previo = {}
+    if not Path(ruta_previo).exists():
+        return {"estado": "no_comparable", "msg": f"no existe el archivo anterior ({Path(ruta_previo).name})", "dif": [], "comparadas": 0}
+    previo, hasta_previo = {}, None
     with open(ruta_previo, newline="", encoding="utf-8") as f:
         for r in csv.reader(f):
-            if len(r) >= 6 and r[0] == "ayer" and r[1] == "metrica":
+            if len(r) < 6 or r[0] != "ayer":
+                continue
+            if r[1] == "metrica":
                 previo[(r[2], r[3])] = r[5]
-    out = []
+            elif r[1] == "ventana" and r[4] == "hasta":
+                hasta_previo = r[5]
+    hasta_hoy = next((r[5] for r in rows_hoy if r[0] == "ayer_previo" and r[1] == "ventana" and r[4] == "hasta"), None)
+    if hasta_previo is None:
+        return {"estado": "no_comparable", "msg": "el archivo anterior no trae las fechas de sus ventanas (formato viejo)", "dif": [], "comparadas": 0}
+    if hasta_previo != hasta_hoy:
+        return {"estado": "no_comparable", "msg": f"el archivo anterior cierra el {hasta_previo} y hoy se compara el {hasta_hoy}: no es el reporte de ayer", "dif": [], "comparadas": 0}
+    out, comp = [], 0
     for r in rows_hoy:
         if r[0] == "ayer_previo" and r[1] == "metrica":
             antes = previo.get((r[2], r[3]))
@@ -1354,9 +1398,12 @@ def correcciones_vs_previo(ruta_previo, rows_hoy):
                 a, b = float(antes) if antes != "" else None, float(r[5]) if r[5] != "" else None
             except ValueError:
                 continue
+            comp += 1
             if a != b and not (a is not None and b is not None and abs(a - b) < 0.005):
-                out.append([r[3], "sin dato" if a is None else f"{a:g}", "sin dato" if b is None else f"{b:g}", "ayer del reporte anterior"])
-    return out
+                out.append([r[3], "sin dato" if a is None else f"{a:g}", "sin dato" if b is None else f"{b:g}", hasta_hoy])
+    if comp == 0:
+        return {"estado": "no_comparable", "msg": "ninguna métrica coincide entre ambos archivos", "dif": [], "comparadas": 0}
+    return {"estado": "ok", "msg": "", "dif": out, "comparadas": comp}
 
 
 # ----------------------------------------------------------------------------- principal
@@ -1389,7 +1436,7 @@ def main():
     hoy = date.fromisoformat(a.fecha) if a.fecha else ahora.date()
     vent = ventanas(hoy)
     D = Datos(vent)
-    n_det = sum(1 for w in vent for s in SPECS.values() if not (w == "ayer_previo" and s["nivel"] != "kpi"))
+    n_det = sum(1 for w in vent for k, s in SPECS.items() if not (w == "ayer_previo" and s["nivel"] != "kpi" and k != "meta_campana"))
     n_ops = sum(len(CON_RANGO) if w != "ayer_previo" else 1 for w in vent)
     total = n_det + n_ops + len(ESTADO) + len(ESTADO_DASH) + 2 + 2 * MAX_LEADS_DETALLE
     if a.solo_plan:
@@ -1414,6 +1461,10 @@ def main():
         wr = csv.writer(f)
         wr.writerow(["ventana", "fuente", "tipo", "clave", "metrica", "valor", "numerador", "denominador"])
         wr.writerows(rows)
+    with open(out / "kpi.csv", "w", newline="", encoding="utf-8") as f:
+        wr = csv.writer(f)
+        wr.writerow(["ventana", "fuente", "tipo", "clave", "metrica", "valor", "numerador", "denominador"])
+        wr.writerows(r for r in rows if r[1] in ("metrica", "ventana"))
     raw = {"extraido": ahora.isoformat(), "version": VERSION, "ventanas": {k: [str(x) for x in v_] for k, v_ in vent.items()},
            "tablas": {w: {k: r for k, r in ops.items() if isinstance(r, dict) and "cols" in r} for w, ops in D.w.items()},
            "estado": {k: r for k, r in D.estado.items() if isinstance(r, dict) and "cols" in r}, "pipeline": D.pipeline,
