@@ -278,6 +278,16 @@ def construir_reporte(hoy, vent, datos, previo, ahora):
     w("Convención: **sin dato** = la fuente no devolvió valor (nunca se reemplaza por 0). "
       "Las variaciones comparan totales; ningún porcentaje se promedia entre días.")
     w("")
+    todas = [r for ops in datos.values() for r in ops.values()]
+    fallidas = [r for r in todas if r.get("status") != 200]
+    if fallidas:
+        motivos = sorted({f"HTTP {r.get('status')}: {r.get('error')}" for r in fallidas if r.get("error")})
+        w(f"> **ACCESO INCOMPLETO A MAKO: {len(fallidas)} de {len(todas)} consultas fallaron.**")
+        for m in motivos[:3]:
+            w(f"> - {m}")
+        if len(fallidas) == len(todas):
+            w("> Ninguna fuente respondió: este reporte NO contiene números. Todo figura como «sin dato».")
+        w("")
     w("## Ventanas")
     w("| Ventana | Desde | Hasta |")
     w("|---|---|---|")
