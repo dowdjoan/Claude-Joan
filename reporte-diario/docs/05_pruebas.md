@@ -49,3 +49,18 @@ Archivos `tests/test_a2_norm.py` y `tests/test_a2_plantillas.py` (datos 100% sin
 | Plantillas de Eva y Joan coinciden con el esquema; ejemplos ficticios válidos y sin datos reales; guías documentan todas las columnas | `test_a2_plantillas.py` |
 
 El mismo control del reporte renderizado corre en cada extracción (`calidad-datos` → `control_reporte`, y sección I del reporte).
+
+## Cierre técnico V4 (4.0-cierre): pruebas agregadas
+
+Archivos `tests/test_cierre_*.py` (datos 100% sintéticos; ninguna cifra del negocio). Total de la suite: 192 pruebas.
+
+| Archivo | Qué cubre |
+|---|---|
+| `test_cierre_consistencia.py` | Controles sobre el reporte renderizado: mismo dato en todas las secciones, universo = suma de partes, categorías excluyentes, etapa ≠ calificación, ninguna etapa como pérdida confirmada, numerador ⊂ denominador, cobertura parcial declarada, «sin dato» ≠ 0. Una incidencia no se declara resuelta si algún control falla (`est_corr`). |
+| `test_cierre_historia.py` | Búsqueda automática del último reporte válido, versiones del mismo corte, comparación de las mismas fechas, no sobrescribir, archivos viejos sin serie = información nueva (no corrección), descartados con motivo. |
+| `test_cierre_vsl.py` | Reproducción voluntaria vs autoplay por separado, no sumar espectadores de dos videos, cota inferior/superior, expuestos por versión vs ventana completa. |
+| `test_cierre_utm.py` | Primera/última UTM observada dentro del historial disponible; interacciones previas / mismo día / posteriores a la reserva; una interacción posterior nunca atribuye la adquisición. |
+| `test_cierre_ingesta.py` | Plantillas de Eva y Joan (esquemas nuevos), declaración de costos con período y categorías, conciliación Meta/Eva/Joan sin duplicar, pagos parciales y cuotas, IDs repetidos, inconsistencias entre archivos, CRM individual vs agregados. |
+| `test_cierre_resumen.py` | Resumen ejecutivo: base insuficiente (no priorizar +600 % sobre base 4), alertas de calidad separadas de tendencias comerciales, puntaje por departamento. |
+
+Pruebas privadas (no se publican; usan archivos reales del negocio): `tests/privado/`.

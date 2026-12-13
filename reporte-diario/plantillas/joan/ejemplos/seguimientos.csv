@@ -1,0 +1,3 @@
+seguimiento_id,oportunidad_id,fecha,tipo,responsable,resultado,proxima_accion,fecha_proxima_accion
+EJ-SEG-001,EJ-OPO-001,2026-01-14,llamada,EJ-Persona,ejemplo: acepta condiciones,enviar contrato,2026-01-15
+EJ-SEG-002,EJ-OPO-003,2026-01-21,mensaje,EJ-Persona,ejemplo: confirma interés,confirmar reunión,2026-01-26

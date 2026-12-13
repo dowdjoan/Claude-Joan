@@ -41,8 +41,14 @@ def matriz(D, N):
     px = T.get("pixel") or {}
     sin_tec = not T
 
+    cons = getattr(D, "consistencia", None)
+    fallas_cons = [c["descripcion"] for c in (cons or {}).get("controles", []) if c["estado"] != "ok"]
+
     def est_corr(prefijo, explicacion):
         r = _c(concs, prefijo)
+        if r in ("ok", "explicada") and fallas_cons:
+            # una incidencia no se declara resuelta si algún control de consistencia sigue fallando en cualquier sección
+            return PARCIAL, f"conciliado, pero {len(fallas_cons)} control(es) de consistencia siguen en falla: no se declara resuelto. " + explicacion
         if r == "ok":
             return RESUELTO, explicacion
         if r == "explicada":
@@ -109,6 +115,38 @@ def matriz(D, N):
            "ver_estado_pixel, ver_novedades_pixel", "Responsable técnico: confirmar la versión instalada, actualizar el VSL declarado en MaKo y fechas de instalación/publicación"))
     A(("vsl", "Fecha de publicación verificada del video nuevo", EXTERNO, "MaKo no expone fecha de publicación; solo se observa el primer día con plays.", "listar_videos_landing", "Responsable técnico"))
     A(("vsl", "Conversión individual visitante → agenda", EXTERNO, "No existe vínculo individual (MaKo no expone el ID del visitante ni el Booking UID): no se calcula.", "—", "Responsable técnico"))
+    # ---- D. cierre técnico: todo se deriva de lo medido en la corrida, no se declara a mano
+    hist = getattr(D, "historia", None) or {}
+    A(("cierre", "Histórico diario automático (último reporte válido, mismas fechas)", RESUELTO if hist.get("estado") == "ok" else PARCIAL,
+       (f"se comparó contra el corte {(hist.get('elegido') or {}).get('corte')}; las versiones anteriores del mismo corte se conservan en `versiones/`" if hist.get("estado") == "ok"
+        else f"hoy no hubo con qué comparar: {hist.get('mensaje') or hist.get('estado') or 'sin historial'}"),
+       "salidas/ y salidas/_historial/", "Duet: restaurar `_historial/` desde Drive antes de correr" if hist.get("estado") != "ok" else "—"))
+    tr = [t for t in (getattr(D, "tracking", {}) or {}).values() if t.get("visitante")]
+    con_lista = sum(1 for t in tr if "pv_compacto" in t)
+    recort = sum(1 for t in tr if t.get("eventos_recortados"))
+    if tr and con_lista == len(tr) and not recort:
+        e_utm, ev_utm = RESUELTO, "todas las interacciones se separan en previas y posteriores a la captura del lead"
+    elif con_lista:
+        e_utm, ev_utm = PARCIAL, f"interacciones separadas en previas/posteriores; {recort} lead(s) con historial recortado a 60 eventos: la primera UTM observada puede no ser la primera real"
+    else:
+        e_utm, ev_utm = PARCIAL, "esta corrida no trae la lista de eventos: la UTM no se separa en antes/después de la reserva"
+    A(("cierre", "UTM primera/última observadas y antes/después de la reserva", e_utm, ev_utm, "tracking_lead", "MaKo: ampliar el tope de 60 eventos" if recort else "—"))
+    pw = ((getattr(D, "landing", None) or {}).get("por_ventana") or {})
+    multi = [w for w, v_ in pw.items() if sum(1 for x in (v_.get("videos") or []) if ((x.get("todos") or {}).get("arrancaron") or 0) > 0) > 1]
+    A(("cierre", "VSL: personas únicas entre videos", PARCIAL if multi else RESUELTO,
+       ("MaKo no cruza personas entre videos: en " + ", ".join(multi) + " la tasa es una cota (mínimo = video con más personas, máximo = suma)") if multi else "una sola versión con inicios en todas las ventanas: sin doble conteo",
+       "retencion_landing + Dashboard visitas", "MaKo: exponer visitor_id por reproducción" if multi else "—"))
+    exp = any(x.get("expuestos") is not None for v_ in pw.values() for x in (v_.get("videos") or []))
+    A(("cierre", "VSL: visitantes expuestos por versión (su período de uso ∩ ventana)", PARCIAL,
+       "se calcula con visitantes únicos de la página durante el período observado de uso de cada versión; no es exposición individual" if exp else "esta corrida no trae la exposición por versión", "Dashboard visitas filtrado por página",
+       "Responsable técnico: fecha de publicación verificada de cada versión"))
+    ing = getattr(D, "ingesta", None) or {}
+    for quien, pref in (("Eva", "eva/"), ("Joan", "joan/")):
+        total = [k for k in ing if k.startswith(pref)]
+        faltan = [k for k in total if ing[k]["estado"] != "ok"]
+        A(("cierre", f"Datos de {quien} cargados en `entradas/{pref}`", EXTERNO if faltan else RESUELTO,
+           (f"{len(faltan)} de {len(total)} archivos sin cargar; las plantillas completas con ejemplos y reglas están en `plantillas/{pref}`" if faltan else "todos los archivos cargados"),
+           "plantillas/" + pref, quien))
     return [dict(zip(("area", "item", "estado", "evidencia", "operacion", "responsable"), x)) for x in M]
 
 
@@ -117,3 +155,47 @@ def resumen(m):
     for x in m:
         out[x["estado"]] += 1
     return out
+
+
+# ----------------------------------------------------------------------------- lectura en vivo de Meta: lista exacta para autorizar
+# (id de operación, método y ruta del OpenAPI público de MaKo, para qué se necesita, cuántas consultas, qué pendiente cierra)
+# Clase del OpenAPI: «externo» = MaKo consulta a Meta en el momento. El OpenAPI no declara un precio en dinero para esta clase: costo «no informado por MaKo»;
+# sí consume cuota de la API de Meta de la cuenta (lecturas, sin escritura). Ninguna de estas operaciones modifica campañas, presupuestos ni públicos.
+LECTURA_PURA = [
+    ("ver_estado_meta", "GET", "/api/v1/ads/estado", "Estado operativo de la cuenta y de cada campaña (activa/pausada/en revisión), objetivo y presupuesto diario", "1", "Estado de publicación y presupuestos actuales"),
+    ("listar_conjuntos_meta", "GET", "/api/v1/ads/conjuntos", "Estado, presupuesto diario y fase de aprendizaje de cada conjunto (una sola llamada para toda la cuenta)", "1", "Estado y presupuestos"),
+    ("listar_anuncios_meta", "GET", "/api/v1/ads/anuncios", "Estado efectivo de cada anuncio y problemas de entrega (una sola llamada para toda la cuenta)", "1", "Estado de publicación de anuncios"),
+    ("ver_datos_campana_meta", "GET", "/api/v1/ads/campanas/{campaignId}", "Objetivo, CBO/ABO y optimización real de cada campaña de CI", "N_CAMPANAS", "Presupuestos y objetivo de optimización"),
+    ("ver_datos_conjunto_meta", "GET", "/api/v1/ads/conjuntos/{adsetId}", "Meta de optimización de cada conjunto de CI", "N_CONJUNTOS", "Optimización por conjunto"),
+    ("ver_publico_conjunto_meta", "GET", "/api/v1/ads/conjuntos/{adsetId}/segmentacion", "Segmentación completa de cada conjunto de CI (lugares, edades, intereses, públicos)", "N_CONJUNTOS", "Segmentación"),
+    ("listar_pixeles_meta", "GET", "/api/v1/ads/pixeles", "Obtener el ID del píxel para poder consultar sus eventos", "1", "Prerrequisito de la lectura de eventos"),
+    ("listar_eventos_pixel_meta", "GET", "/api/v1/ads/pixeles/{pixel}/eventos", "Qué eventos recibió el píxel en 30 días (PageView, Lead, Schedule…)", "1", "Eventos Schedule / QualifiedLead en Meta"),
+    ("listar_conversiones_meta", "GET", "/api/v1/ads/conversiones", "Conversiones personalizadas y la regla de cada una (¿las «agendas» de Meta son reservas reales?)", "1", "Qué mide realmente el evento AGENDA"),
+]
+# Pueden disparar eventos o enviar algo: NO se piden ni se llaman, aunque sean GET.
+PUEDEN_DISPARAR_EVENTOS = [
+    ("probar_capi_meta", "GET", "/api/v1/integraciones/meta/prueba-capi", "ENVÍA un evento de prueba al píxel de Meta (efecto externo)"),
+    ("verificar_pagina_pixel", "GET", "/api/v1/landing/pixel/verificacion", "Verifica una página con el píxel; regla del proyecto: no se llama porque puede registrar actividad"),
+    ("contar_eventos_prueba", "GET", "/api/v1/landing/pixel/pruebas/{prueba}/eventos", "Cuenta eventos de una prueba del píxel; solo tiene sentido después de disparar una prueba"),
+    ("ver_diagnostico_landing", "GET", "/api/v1/landing/landings/diagnostico", "Diagnóstico de una landing: clase «gratis», pero lo excluyen las reglas del proyecto por si dispara un análisis de la página en el momento"),
+]
+
+
+def lista_accesos_meta(n_campanas=None, n_conjuntos=None):
+    """Filas de la lista exacta de lecturas en vivo de Meta. N_CAMPANAS/N_CONJUNTOS se reemplazan por el conteo real si se conoce.
+    -> (filas_lectura, total_consultas o None si algún conteo se desconoce, filas_no_pedidas)."""
+    filas, total, desconocido = [], 0, False
+    for op, met, ruta, para, cant, cierra in LECTURA_PURA:
+        if cant == "N_CAMPANAS":
+            q = n_campanas
+        elif cant == "N_CONJUNTOS":
+            q = n_conjuntos
+        else:
+            q = int(cant)
+        if q is None:
+            desconocido = True
+        else:
+            total += q
+        filas.append({"operacion": op, "metodo": met, "ruta": ruta, "para_que": para, "consultas": q if q is not None else cant, "clase": "externo (lectura en vivo)",
+                      "costo": "no informado por MaKo (sin precio en dinero en el OpenAPI; consume cuota de lectura de la API de Meta)", "cierra": cierra, "modifica_algo": "no"})
+    return filas, (None if desconocido else total), [dict(zip(("operacion", "metodo", "ruta", "motivo"), x)) for x in PUEDEN_DISPARAR_EVENTOS]

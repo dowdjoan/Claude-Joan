@@ -127,6 +127,7 @@ class TestConciliaciones(unittest.TestCase):
         N = {"consultas": NORM.consultas(D, 4)}
         N["leads"] = NORM.leads(D, Clasif())
         N["atribucion"] = {"ult28": NORM.atribucion(N["leads"], D, "ult28")}
+        N["dimensiones"] = {"ult28": NORM.dimensiones(N["leads"], D, "ult28")}
         N["reuniones"] = NORM.reuniones_cobertura(D)
         N["finanzas"] = {"flujo": {}, "stock": {"pendiente_total": 321.5, "por_cliente_pendiente": 321.5, "por_urgencia": {}}}
         return D, N, ci
@@ -151,6 +152,7 @@ class TestConciliaciones(unittest.TestCase):
     def test_lista_vs_dashboard_detecta_lead_de_mas(self):
         D, N, ci = self.armar(lista_leads=3)
         N["atribucion"] = {"ult28": NORM.atribucion(N["leads"], D, "ult28")}
+        N["dimensiones"] = {"ult28": NORM.dimensiones(N["leads"], D, "ult28")}
         c = NORM.conciliaciones(D, N, ci, lambda D_, w: 30.0, lambda D_, w: 20.0, ["ult28"])
         x = {y["id"]: y for y in c}["leads_ult28"]
         self.assertEqual((x["estado"], x["residuo"]), ("NO concilia", 1))
@@ -158,6 +160,7 @@ class TestConciliaciones(unittest.TestCase):
     def test_rechazo_borra_el_valor_solo_en_su_ventana(self):
         D, N, ci = self.armar(lista_leads=3)
         N["atribucion"] = {"ult28": NORM.atribucion(N["leads"], D, "ult28")}
+        N["dimensiones"] = {"ult28": NORM.dimensiones(N["leads"], D, "ult28")}
         N["conciliaciones"] = NORM.conciliaciones(D, N, ci, lambda D_, w: 30.0, lambda D_, w: 20.0, ["ult28"])
         MET = {"leads": {"ult28": (3, None, None), "ult7": (1, None, None)}}
         aplicado = NORM.rechazar(MET, N, list(D.vent))
@@ -245,12 +248,14 @@ class TestMapaDeRechazo(unittest.TestCase):
                 self.assertIn(k, claves_met, f"«{nombre}» apunta a una métrica inexistente: {k}")
 
     def test_rechazo_alcanza_los_ratios_derivados(self):
-        MET = {k: {"ult28": (5, 1, 1)} for k in ("gasto_ci", "cpc_enlace_ci", "cpm_ci", "leads", "conv_agenda")}
+        MET = {k: {"ult28": (5, 1, 1)} for k in ("gasto_ci", "cpc_enlace_ci", "cpm_ci", "leads", "calif_alta", "conv_calif")}
         N = {"conciliaciones": [{"id": "cuenta_ult28", "titulo": "t", "estado": "NO concilia", "residuo": 3.0, "metricas_afectadas": ["gasto_ci"]},
                                 {"id": "leads_ult28", "titulo": "t", "estado": "NO concilia", "residuo": 1, "metricas_afectadas": ["leads"]}]}
         NORM.rechazar(MET, N, ["ult28", "ult7"])
-        for k in MET:
+        for k in ("gasto_ci", "cpc_enlace_ci", "cpm_ci", "leads"):
             self.assertEqual(MET[k]["ult28"], (None, None, None), k)
+        for k in ("calif_alta", "conv_calif"):   # no afectadas por estas dos identidades
+            self.assertEqual(MET[k]["ult28"], (5, 1, 1), k)
 
 
 if __name__ == "__main__":

@@ -21,7 +21,7 @@ RAZONES = {
     "costo_agenda_meta_ci": ("inversión CI (USD)", "eventos AGENDA de Meta CI", "×1"), "play_rate": ("espectadores de VSL", "personas con cualquier evento de VSL", "×100"),
     "tasa_final": ("llegaron al final", "medidos", "×100"), "costo_lead_atrib_ci": ("inversión CI (USD)", "leads atribuidos a campañas CI (por ID)", "×1"),
     "costo_agenda_atrib_ci": ("inversión CI (USD)", "agendas de leads atribuidos a campañas CI (por ID)", "×1"),
-    "conv_agenda": ("leads con agenda", "leads (por alta)", "×100"), "conv_asist": ("asistieron", "agendas (por alta)", "×100"),
+    "conv_asist": ("asistieron", "agendas (por alta)", "×100"),
     "conv_calif": ("calificados", "asistieron (por alta)", "×100"), "cobertura_marcado": ("R1 realizadas + no-show marcados", "R1 programadas", "×100"),
     "show_piso": ("R1 realizadas", "R1 programadas", "×100"), "show_marcadas": ("R1 realizadas", "R1 realizadas + no-show marcados", "×100"),
 }
@@ -73,3 +73,22 @@ M += ["", "Además, V4 pide por campaña (filtro `campana`): `meta` por conjunto
       "No hay paginación: el detalle se recupera partiendo la consulta por filtros (ver `docs/01_revision_extractor_v3.md`)."]
 (AQUI / "docs" / "03_mapa_fuentes.md").write_text("\n".join(M) + "\n", encoding="utf-8")
 print("docs generados")
+
+
+# ---------------------------------------------------------------- 11: lectura en vivo de Meta pendiente de autorización
+import mako_pendientes as _P
+_f, _t, _no = _P.lista_accesos_meta()
+_L = ["# Lectura en vivo de Meta: lista exacta para autorizar", "",
+      "**Nada de esto se ejecutó.** Son operaciones de MaKo de clase «externo» (consultan Meta en el momento) y requieren la autorización expresa de JuanFran. "
+      "Ninguna modifica campañas, presupuestos, públicos, píxeles ni automatizaciones: son lecturas. Costo en dinero: no informado por MaKo (el OpenAPI no declara un precio para la clase «externo»); "
+      "sí consumen cuota de lectura de la API de Meta de la cuenta.", "",
+      "`N_CAMPANAS` y `N_CONJUNTOS` = campañas y conjuntos de CI con gasto en los últimos 90 días; el reporte diario informa el número real.", "",
+      "## A. Lecturas puras (se piden)", "", "| # | Operación | Método y ruta | Para qué | Consultas | Cierra el pendiente | Modifica algo |", "|---|---|---|---|---|---|---|"]
+for _i, _x in enumerate(_f, 1):
+    _L.append(f"| {_i} | `{_x['operacion']}` | {_x['metodo']} `{_x['ruta']}` | {_x['para_que']} | {_x['consultas']} | {_x['cierra']} | {_x['modifica_algo']} |")
+_L += ["", "Total de consultas = 6 fijas + N_CAMPANAS + 2 × N_CONJUNTOS. Se ejecutan una sola vez por autorización (no a diario) y al ritmo normal del extractor (≈0,55 s por consulta).", "",
+       "## B. Operaciones que pueden disparar eventos o enviar algo (NO se piden y NO se llaman, aunque sean GET)", "", "| Operación | Método y ruta | Por qué no |", "|---|---|---|"]
+for _x in _no:
+    _L.append(f"| `{_x['operacion']}` | {_x['metodo']} `{_x['ruta']}` | {_x['motivo']} |")
+_L += ["", "## C. Fuera de alcance siempre", "", "Cualquier operación de clase `ia` o `dinero`, todo lo que empiece con `proponer_`, y toda escritura. WhatsApp no se consulta.", ""]
+(AQUI / "docs" / "11_accesos_meta_pendientes.md").write_text("\n".join(_L) + "\n", encoding="utf-8")

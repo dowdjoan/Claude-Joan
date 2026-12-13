@@ -1,3 +1,4 @@
-costo_id,fecha,categoria,monto,moneda,cliente_id,contrato_id,nota
-EJ-COS-001,2026-01-31,publicidad,800,USD,,,ejemplo: inversión de enero
-EJ-COS-002,2026-01-31,directo,300,USD,EJ-CLI-001,EJ-CTR-001,ejemplo: edición
+costo_id,fecha,categoria,monto,moneda,cliente_id,contrato_id,nota,subcategoria,periodo_desde,periodo_hasta,origen,id_origen
+EJ-COS-001,2026-01-31,publicidad,800,USD,,,ejemplo: inversión de enero,meta_ads,2026-01-01,2026-01-31,eva,EJ-FAC-001
+EJ-COS-002,2026-01-31,directo,300,USD,EJ-CLI-001,EJ-CTR-001,ejemplo: edición,edicion_video,2026-01-15,2026-02-14,eva,EJ-FAC-002
+EJ-COS-003,2026-01-31,fijo,150,USD,,,ejemplo: herramientas,software,2026-01-01,2026-01-31,eva,EJ-FAC-003

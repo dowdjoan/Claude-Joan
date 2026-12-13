@@ -1,4 +1,6 @@
-# Estado de la V4-a2 (sin cifras del negocio)
+# Estado de la V4 — cierre técnico (sin cifras del negocio)
+
+La V4-a2 fue aprobada como **base provisional**. Este cierre corrige las contradicciones restantes, amplía los controles y completa la ingesta; no reconstruye el sistema ni amplía el alcance.
 
 Criterio: **no se declara definitiva** hasta que los controles pasen en una corrida real y las personas responsables confirmen lo que falta. Este archivo separa lo que pasa, lo que falla y lo que depende de terceros.
 
@@ -37,3 +39,12 @@ Criterio: **no se declara definitiva** hasta que los controles pasen en una corr
 - **Eva:** contratos, pagos, costos y tipos de cambio (`docs/08_ingesta_eva.md`).
 - **Responsable técnico:** versión del píxel y VSL declarado, vínculo del evento R2 de Cal.com, Booking UID.
 - **MaKo:** pedidos técnicos en `docs/07_pedidos_a_mako.md`.
+
+## Cierre técnico (sobre V4-a2)
+- **Contradicciones corregidas:** atribuidos/sin atribución consistentes en todas las secciones; etapa, calificación y asistencia como tres dimensiones separadas; la diferencia agendadas ↔ asistentes no se presenta como pérdida; «lead → agenda» ya no es una conversión; «Descalificado» y «Seguimientos» no son pérdidas confirmadas; el saldo pendiente se muestra como stock al corte; próximas reuniones en hora Argentina (UTC original conservado).
+- **Controles de consistencia** (`mako_consistencia.py`, sección I): textos vs tablas, suma de filas vs universo, categorías excluyentes, IDs únicos, etapa vs calificación, numeradores ⊆ denominadores, cobertura temporal, faltantes tratados como desconocidos, métricas rechazadas (inconsistencia) vs no calculables (falta información). Un control que no verificó nada cuenta como falla.
+- **Histórico diario** (`mako_historia.py`): busca solo el último reporte válido, conserva versiones (`versiones/`, `_historial/`), compara por las mismas fechas y separa corrección de la fuente / actualización esperable / no comparable.
+- **VSL:** play propio y autoplay separados; con más de un video las personas únicas se informan como cota inferior y superior; exposición por versión (período de uso ∩ ventana); tasas rotuladas como aproximadas cuando no hay deduplicación individual.
+- **UTM:** primera/última **observadas dentro del historial disponible** (60 eventos); interacciones separadas en previas y posteriores a la captura del lead; una UTM posterior nunca explica la adquisición.
+- **Plantillas completas** para Eva (cuotas, pagos parciales, bruto/comisión/neto, reembolsos, categorías, imputación, declaración con período) y Joan (oportunidades, seguimientos, pre-call, mapa de identificadores, hitos con fecha planificada y real, renovaciones con contrato), con reglas de conciliación Meta · Eva · Joan.
+- **Resumen ejecutivo de una página** con calidad y tendencias separadas y piso de base para variaciones; **lista exacta de lecturas en vivo de Meta** pendiente de autorización (`docs/11_accesos_meta_pendientes.md`).

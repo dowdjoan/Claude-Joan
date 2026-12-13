@@ -1,0 +1,16 @@
+{
+  "costos_completos": true,
+  "cubre_desde": "2026-01-01",
+  "cubre_hasta": "2026-03-31",
+  "categorias_completas": [
+    "publicidad",
+    "directo",
+    "fijo",
+    "variable",
+    "comision"
+  ],
+  "fuentes": [
+    "ejemplo: extracto bancario",
+    "ejemplo: facturas de proveedores"
+  ]
+}

@@ -1,3 +1,4 @@
-pago_id,contrato_id,fecha_vencimiento,fecha_pago,monto,moneda,tipo,estado,reembolso_monto
-EJ-PAG-001,EJ-CTR-001,2026-01-15,2026-01-15,1000,USD,primer_pago,pagado,
-EJ-PAG-002,EJ-CTR-001,2026-02-15,,1000,USD,cuota,pendiente,
+pago_id,contrato_id,fecha_vencimiento,fecha_pago,monto,moneda,tipo,estado,reembolso_monto,cuota_id,pago_parcial,medio_pago,referencia_transaccion,comision,monto_neto,fecha_reembolso
+EJ-PAG-001,EJ-CTR-001,2026-01-15,2026-01-15,1000,USD,primer_pago,pagado,,EJ-CUO-001,no,transferencia,EJ-TRX-0001,20,980,
+EJ-PAG-002,EJ-CTR-001,2026-02-15,2026-02-15,400,USD,cuota,pagado,,EJ-CUO-002,si,tarjeta,EJ-TRX-0002,12,388,
+EJ-PAG-003,EJ-CTR-003,2026-02-01,2026-02-01,200,USD,mantenimiento,reembolsado,200,,no,plataforma,EJ-TRX-0003,6,194,2026-02-05

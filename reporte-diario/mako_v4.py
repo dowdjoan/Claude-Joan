@@ -11,6 +11,7 @@ Sin dependencias externas. Ninguna función de acá hace pedidos que no sean GET
 """
 import json
 import re
+from datetime import date as _date
 from pathlib import Path
 
 CI, P2P, DESC = "CI", "P2P", "desconocido"
@@ -403,6 +404,9 @@ def _d(x):
     return (str(x)[:10]) if x else None
 
 
+PERDIDA_SIN_CONFIRMAR = "sin confirmar (la etapa es un registro de MaKo; solo Joan confirma una pérdida)"
+
+
 def oportunidades(D, clasif, hoy, estados):
     """Una fila por lead (todas las bandas). Los estados comerciales se mantienen SEPARADOS y solo se marca
     lo que MaKo registra; lo que no tiene campo estructurado queda «no registrado» (nunca se infiere)."""
@@ -429,7 +433,7 @@ def oportunidades(D, clasif, hoy, estados):
             "oferta_presentada": NR, "aceptacion_verificable": NR, "contrato": NR,
             "primer_pago": "registrado sin corroboración" if cobrado and cobrado > 0 else NR,
             "cliente_ganado": CLIENTE_CON_PAGO if cobrado and cobrado > 0 else SIN_PAGO,
-            "cliente_perdido": "descalificado (registrado)" if ek == "descal" else ("registrado en MaKo, a confirmar" if ek == "perdido" else "no"),
+            "cliente_perdido": PERDIDA_SIN_CONFIRMAR if ek in ("descal", "perdido") else "sin pérdida registrada",
             "oportunidad_abierta": "sí" if prop == "oportunidad_abierta" else "no",
             "postergada": "sí" if prop == "postergada" else "no",
             "resultado_desconocido": "sí" if prop == "resultado_desconocido" else "no",
@@ -584,6 +588,9 @@ def extraer_landing(cli, D, cov, clasif):
         L["segmentos"].append(seg)
     # a2: reproducción voluntaria por ventana (retención con y sin autoplay + visitantes elegibles de la página de producción)
     L["por_ventana"] = {}
+    seg_por_id = {x.get("video_id"): x for x in L["segmentos"] if x.get("video_id")}
+    seg_por_titulo = {(x.get("video") or "").strip(): x for x in L["segmentos"]}
+    cache_exp = {}
     for w, (d, h) in D.vent.items():
         if w == "ayer_previo":
             continue
@@ -593,6 +600,19 @@ def extraer_landing(cli, D, cov, clasif):
         vids = []
         for vd in (ret or {}).get("videos", []):
             fila = {"video_id": vd.get("video_id"), "titulo": vd.get("titulo"), "duracion_s": vd.get("duracion_segundos")}
+            # exposición por versión: visitantes únicos de la página CI SOLO durante el período en que ese video estuvo en uso (primer a último día con plays) dentro de la ventana
+            sg_ = seg_por_id.get(vd.get("video_id")) or seg_por_titulo.get((vd.get("titulo") or "").strip())
+            fila["expuestos"], fila["expuestos_periodo"] = None, None
+            if sg_:
+                d2, h2 = max(d, _date.fromisoformat(sg_["desde"])), min(h, _date.fromisoformat(sg_["hasta"]))
+                if d2 > h2:
+                    fila["expuestos"], fila["expuestos_periodo"] = 0, None
+                else:
+                    if (d2, h2) not in cache_exp:
+                        ve = cli.dash(dict(c="visitas", m="visitas,visitantes", dim=None, nivel="kpi", fecha=None, lim=None, desde_fijo=None, des=None,
+                                           filtros=[{"campo": "pagina", "valores": [dom]}]), d2.isoformat(), h2.isoformat(), etq=f"visitas_pagina_ci_version|{d2}|{h2}")
+                        cache_exp[(d2, h2)] = num(ve["tot"].get("visitantes")) if ve["ok"] else None
+                    fila["expuestos"], fila["expuestos_periodo"] = cache_exp[(d2, h2)], [d2.isoformat(), h2.isoformat()]
             for tipo in ("todos", "dieron_play"):
                 t_ = vd.get(tipo) or {}
                 pp = {c["corte"]: c["porcentaje"] for c in t_.get("por_porcentaje", [])}
@@ -671,6 +691,8 @@ def extraer_tracking(cli, D, cov, clasif, dias=90):
                                     f"parcial: {len(pv)} de {visitas_total} visitas en los últimos {n_ev} eventos"),
             "utm": utm_ultima["utm"] if utm_ultima else None,          # compatibilidad: UTM más reciente
             "utm_ultima": utm_ultima, "utm_primera": utm_primera,
+            # lista compacta de páginas vistas (solo marca de tiempo y los IDs de campaña/anuncio de la UTM; sin URL, sin fbclid) para separar antes/después de la captura
+            "pv_compacto": [{"ts": p_["ts"], "u": bool(p_["utm"]), "c": (p_["utm"] or {}).get("campana_id"), "a": (p_["utm"] or {}).get("anuncio_id")} for p_ in pv],
             "anuncios_utm": sorted({p["utm"]["anuncio_id"] for p in con_utm if p["utm"].get("anuncio_id")}),
             "origenes": sorted({p["origen"] for p in pv if p["origen"]}),
             "plays": v.get("plays"), "max_pct": v.get("max_pct"),
@@ -836,12 +858,17 @@ def verificar_ratios(metricas, tolerancia=0.011):
     return malos
 
 
+def ext_de(clave):
+    """Extensión de cada archivo diario con fecha."""
+    return ".md" if clave in ("reporte", "resumen") else ".json" if clave in ("calidad-datos", "datos", "cambios", "manifest", "historico") else ".csv"
+
+
 def verificar_salidas(carpeta, fecha, requeridos):
     """Archivos del día: existen, no están vacíos, los CSV tienen encabezado y los JSON parsean. -> lista de problemas."""
     carpeta = Path(carpeta)
     problemas = []
     for r in requeridos:
-        ext = ".md" if r in ("reporte", "resumen") else ".json" if r in ("calidad-datos", "datos", "cambios", "manifest") else ".csv"
+        ext = ext_de(r)
         ruta = carpeta / f"{r}-{fecha}{ext}"
         if not ruta.exists():
             problemas.append(f"falta {ruta.name}")

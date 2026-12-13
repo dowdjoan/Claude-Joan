@@ -1,3 +1,4 @@
-contrato_id,cliente_id,oportunidad_id,fecha_contrato,tipo,monto_contratado,moneda,descuento,duracion_meses,recurrente
-EJ-CTR-001,EJ-CLI-001,EJ-OPO-001,2026-01-15,inicial,2000,USD,0,3,no
-EJ-CTR-002,EJ-CLI-001,,2026-04-20,renovacion,1500,USD,100,3,no
+contrato_id,cliente_id,oportunidad_id,fecha_contrato,tipo,monto_contratado,moneda,descuento,duracion_meses,recurrente,oferta,modalidad,vigencia_desde,vigencia_hasta,estado_contrato,frecuencia_recurrente,importe_recurrente
+EJ-CTR-001,EJ-CLI-001,EJ-OPO-001,2026-01-15,inicial,2000,USD,0,3,no,EJ-Oferta captación 3 meses,cuotas,2026-01-15,2026-04-15,vigente,,
+EJ-CTR-002,EJ-CLI-001,,2026-04-20,renovacion,1500,USD,100,3,no,EJ-Oferta renovación,pago_unico,2026-04-20,2026-07-20,vigente,,
+EJ-CTR-003,EJ-CLI-002,EJ-OPO-002,2026-02-01,inicial,600,USD,0,,si,EJ-Oferta mantenimiento mensual,recurrente,2026-02-01,,vigente,mensual,200

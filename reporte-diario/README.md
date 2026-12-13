@@ -18,7 +18,7 @@ V4-a2 agrega una **capa de datos normalizada única** (`mako_norm.py`): todas la
 ```bash
 python3 -I reporte-diario/mako_extract.py --solo-plan                       # ventanas y cantidad de llamadas, sin red
 python3 -I reporte-diario/mako_extract.py                                   # corrida real (hoy, hora Argentina)
-python3 -I reporte-diario/mako_extract.py --previo datos-AAAA-MM-DD.csv     # además detecta correcciones vs. el reporte anterior
+python3 -I reporte-diario/mako_extract.py                                   # compara solo contra el último reporte válido (salidas/ y salidas/_historial/); `--previo <kpi.csv>` fuerza uno, `--previo ninguno` lo desactiva
 ```
 
 - Solo `GET`, sobre una lista cerrada (`OPS` y `SPECS`). Cualquier otra operación lanza error antes de enviar nada. WhatsApp y conversaciones están bloqueados.

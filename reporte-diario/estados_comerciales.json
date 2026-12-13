@@ -69,13 +69,13 @@
       "etiqueta_mako": "Seguimientos",
       "banda": "descartado",
       "estado_comercial_propuesto": "resultado_desconocido",
-      "nota": "MaKo la clasifica como descartado, pero el nombre sugiere seguimiento; confirmar con Joan si es pérdida"
+      "nota": "MaKo la clasifica como descartado, pero el nombre sugiere seguimiento: no se toma como pérdida definitiva hasta que Joan lo confirme"
     },
     "descal": {
       "etiqueta_mako": "Descalificado",
       "banda": "descartado",
-      "estado_comercial_propuesto": "cliente_perdido",
-      "nota": "descalificado por criterio comercial"
+      "estado_comercial_propuesto": "resultado_desconocido",
+      "nota": "etapa registrada en MaKo; no se sabe qué regla mueve al lead a ella (puede relacionarse con la asistencia): no se toma como descalificación comercial ni como cliente perdido hasta que Joan lo confirme"
     },
     "noresp": {
       "etiqueta_mako": "No responde",

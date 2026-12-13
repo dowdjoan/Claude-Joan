@@ -43,27 +43,120 @@ def _utm_txt(u):
     return None if not u else {"campana_id": u.get("campana_id"), "anuncio_id": u.get("anuncio_id"), "conjunto_id": u.get("conjunto_id")}
 
 
-def coincidencia(declarado_ad, declarado_camp, tr):
-    """Compara el anuncio declarado por MaKo contra las UTM del historial. No asume que una diferencia sea un error."""
+def _ts(x):
+    from datetime import datetime, timezone
+    if not x:
+        return None
+    try:
+        t = datetime.fromisoformat(str(x).replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
+
+
+def interacciones_vs_reserva(tr, fecha_reserva=None):
+    """Separa las páginas vistas del historial según el momento de captura del lead (`dejo_sus_datos`, con hora) o, si falta, según la fecha de reserva (solo día).
+    -> {"referencia", "previas", "mismo_dia", "posteriores"} con listas de pageviews (ts, c, a, u) ordenadas de la más antigua a la más reciente.
+    Con fecha sola, las del mismo día quedan «mismo día»: el orden dentro del día NO se puede determinar y no se usan para atribuir.
+    Sin lista de eventos (extracción anterior) o sin ninguna referencia: no determinable (listas vacías y `referencia` lo dice)."""
+    pv = (tr or {}).get("pv_compacto")
+    if pv is None:
+        return {"referencia": "no determinable: la extracción no guardó la lista de eventos", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
+    pvs = sorted(((_ts(p["ts"]), p) for p in pv if _ts(p["ts"])), key=lambda x: x[0])
+    ref = _ts((tr or {}).get("dejo_datos_ts"))
+    if ref:
+        return {"referencia": "momento en que el lead dejó sus datos (con hora)", "determinable": True,
+                "previas": [p for t, p in pvs if t <= ref], "mismo_dia": [], "posteriores": [p for t, p in pvs if t > ref]}
+    if fecha_reserva:
+        d = str(fecha_reserva)[:10]
+        return {"referencia": "solo la fecha de reserva (sin hora): lo del mismo día no se puede ordenar", "determinable": True,
+                "previas": [p for t, p in pvs if t.date().isoformat() < d], "mismo_dia": [p for t, p in pvs if t.date().isoformat() == d],
+                "posteriores": [p for t, p in pvs if t.date().isoformat() > d]}
+    return {"referencia": "no determinable: ni hora de captura ni fecha de reserva", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
+
+
+def _utm_de(pv_lista, ultimo):
+    c = [p for p in pv_lista if p["u"]]
+    if not c:
+        return None
+    p = c[-1] if ultimo else c[0]
+    return {"ts": p["ts"], "campana_id": p["c"], "anuncio_id": p["a"]}
+
+
+def coincidencia(declarado_ad, declarado_camp, tr, inter=None):
+    """Compara el anuncio declarado por MaKo contra las UTM del historial. No asume que una diferencia sea un error.
+    Si se conoce la separación antes/después de la captura, SOLO cuentan las UTM previas: una interacción posterior nunca explica cómo llegó el lead."""
     if not tr or not tr.get("visitante"):
         return "sin visitante vinculado", "sin visitante"
-    ult, pri = (tr.get("utm_ultima") or {}).get("utm"), (tr.get("utm_primera") or {}).get("utm")
-    if not ult and not pri:
-        return "sin UTM de anuncio en los eventos leídos", "sin UTM"
+    if inter is not None and inter.get("determinable"):
+        pri, ult = _utm_de(inter["previas"], False), _utm_de(inter["previas"], True)
+        ads = {str(p["a"]) for p in inter["previas"] if p["u"] and p["a"]}
+        post_ads = {str(p["a"]) for p in inter["posteriores"] + inter["mismo_dia"] if p["u"] and p["a"]}
+        if not pri:
+            if post_ads:
+                return "las UTM de anuncio son todas posteriores a la reserva (o del mismo día): no explican la adquisición", "sin UTM previa"
+            return "sin UTM de anuncio en los eventos leídos", "sin UTM"
+    else:
+        ult, pri = (tr.get("utm_ultima") or {}).get("utm"), (tr.get("utm_primera") or {}).get("utm")
+        ads = {str(a) for a in (tr.get("anuncios_utm") or [])}
+        post_ads = set()
+        if not ult and not pri:
+            return "sin UTM de anuncio en los eventos leídos", "sin UTM"
     if not declarado_ad:
         return "sin anuncio declarado en la ficha", "sin declarado"
-    ads = {str(a) for a in (tr.get("anuncios_utm") or [])}
     d = str(declarado_ad)
+    solo_post = d in post_ads and d not in ads
+    if solo_post:
+        return "el anuncio declarado solo aparece en interacciones posteriores a la reserva: no se atribuye la adquisición", "difiere: solo posterior"
     if ult and str(ult.get("anuncio_id")) == d:
-        return ("coincide con la última UTM" + (" (única UTM)" if len(ads) <= 1 else " (hubo otras UTM antes)")), "coincide"
+        return ("coincide con la última UTM previa" + (" (única UTM)" if len(ads) <= 1 else " (hubo otras UTM antes)")), "coincide"
     if pri and str(pri.get("anuncio_id")) == d:
-        return "coincide solo con la PRIMERA UTM (la última es de otro anuncio)", "difiere: multi-toque"
+        return "coincide solo con la PRIMERA UTM observada (la última previa es de otro anuncio)", "difiere: multi-toque"
     if d in ads:
-        return "el declarado aparece en una visita intermedia, no es ni la primera ni la última UTM", "difiere: multi-toque"
+        return "el declarado aparece en una visita intermedia, no es ni la primera ni la última UTM previa", "difiere: multi-toque"
     mismo_camp = declarado_camp and ult and str(ult.get("campana_id")) == str(declarado_camp)
     if mismo_camp:
         return "ninguna UTM coincide con el anuncio declarado (misma campaña, otro anuncio)", "difiere: misma campaña"
     return "ninguna UTM coincide con el anuncio declarado (otra campaña)", "difiere: otra campaña"
+
+
+
+
+def asistencia_estado(asistio, fecha_r1, ayer):
+    """Cuatro estados excluyentes: asistió / no vino / sin marcar (la reunión ya pasó) / aún no ocurrió (hoy o futura) / sin fecha de R1."""
+    if asistio is True:
+        return "asistió"
+    if asistio is False:
+        return "no vino"
+    if not fecha_r1:
+        return "sin fecha de R1"
+    if ayer and fecha_r1 > ayer:
+        return "aún no ocurrió"
+    return "sin marcar (la reunión ya pasó)"
+
+
+ASISTENCIA_ESTADOS = ("asistió", "no vino", "sin marcar (la reunión ya pasó)", "aún no ocurrió", "sin fecha de R1")
+MARCAS = ("sí", "no", "pendiente")
+
+
+def dimensiones(filas, D, w):
+    """Etapa actual, marca de calificación y asistencia son TRES dimensiones distintas del mismo lead. Cada una es una partición del universo
+    (suma = universo) y se cruzan sin mezclarse. Nada de esto es una pérdida confirmada ni una venta."""
+    en = leads_en(filas, D, w)
+    marca = Counter(f["calificado"] for f in en)
+    etapa = Counter(f["etapa"] or "sin dato" for f in en)
+    asist = Counter(f["asistencia_estado"] for f in en)
+    cruce_em = Counter((f["etapa"] or "sin dato", f["calificado"]) for f in en)
+    cruce_ea = Counter((f["etapa"] or "sin dato", f["asistencia_estado"]) for f in en)
+    cruce_ma = Counter((f["calificado"], f["asistencia_estado"]) for f in en)
+    sub = sum(1 for f in en if f["calificado"] == "sí" and f["asistencia_estado"] == "asistió")
+    return {"ventana": w, "universo": len(en), "marca": {k: marca.get(k, 0) for k in MARCAS}, "etapa": dict(etapa),
+            "asistencia": {k: asist.get(k, 0) for k in ASISTENCIA_ESTADOS},
+            "etapa_x_marca": {f"{e}|{m}": c for (e, m), c in cruce_em.items()},
+            "etapa_x_asistencia": {f"{e}|{a}": c for (e, a), c in cruce_ea.items()},
+            "marca_x_asistencia": {f"{m}|{a}": c for (m, a), c in cruce_ma.items()},
+            "calificado_si_y_asistio": sub, "calificado_si": marca.get("sí", 0),
+            "calificados_sin_asistencia_registrada": sorted(f["lead_id"] for f in en if f["calificado"] == "sí" and f["asistencia_estado"] != "asistió")}
 
 
 def leads(D, clasif):
@@ -74,6 +167,7 @@ def leads(D, clasif):
     for w, (d, h) in D.vent.items():
         etiquetas[w] = (d.isoformat(), h.isoformat())
     filas = []
+    ayer = D.vent["ayer"][1].isoformat() if "ayer" in D.vent else None
     for i, x in sorted(uni.items(), key=lambda t: (t[1]["alta"], t[0]), reverse=True):
         fi = x.get("ficha") or {}
         tr = tr_all.get(i) or {}
@@ -88,8 +182,10 @@ def leads(D, clasif):
             cat = f"solo campaña {neg}"
         else:
             cat = f"sin anuncio: origen «{origen or 'sin dato'}»"
-        texto_coin, clase_coin = coincidencia(aid, cid, tr)
+        inter = interacciones_vs_reserva(tr, fi.get("fecha_agenda")) if tr.get("visitante") else None
+        texto_coin, clase_coin = coincidencia(aid, cid, tr, inter)
         up, ul = tr.get("utm_primera") or {}, tr.get("utm_ultima") or {}
+        upp, ulp = (_utm_de(inter["previas"], False), _utm_de(inter["previas"], True)) if inter and inter["determinable"] else (None, None)
         videos = tr.get("videos") or []
         cobrado = num(x.get("cobrado_usd"))
         asistio = fi.get("asistio_j1")
@@ -110,6 +206,12 @@ def leads(D, clasif):
             "utm_ultima_campana": ul.get("utm", {}).get("campana_id") if ul else None,
             "utm_ultima_anuncio": ul.get("utm", {}).get("anuncio_id") if ul else None,
             "utm_ultima_ts": ul.get("ts") if ul else None,
+            "utm_primera_previa_anuncio": upp["anuncio_id"] if upp else None, "utm_primera_previa_ts": upp["ts"] if upp else None,
+            "utm_ultima_previa_anuncio": ulp["anuncio_id"] if ulp else None, "utm_ultima_previa_ts": ulp["ts"] if ulp else None,
+            "interacciones_previas": len(inter["previas"]) if inter and inter["determinable"] else None,
+            "interacciones_mismo_dia": len(inter["mismo_dia"]) if inter and inter["determinable"] else None,
+            "interacciones_posteriores": len(inter["posteriores"]) if inter and inter["determinable"] else None,
+            "referencia_reserva": inter["referencia"] if inter else None,
             "anuncios_utm_distintos": len(tr.get("anuncios_utm") or []) if tr.get("visitante") else None,
             "pageviews_fbclid_sin_utm": tr.get("pageviews_con_fbclid_sin_utm"),
             "coincidencia": texto_coin, "coincidencia_clase": clase_coin,
@@ -119,6 +221,7 @@ def leads(D, clasif):
             "video_ids": ";".join(str(v.get("id")) for v in videos if v.get("id")) or None,
             "fecha_reserva": fi.get("fecha_agenda"), "booking_uid": "no expuesto por MaKo", "fecha_r1": fi.get("fecha_j1"),
             "asistencia_r1": "asistió" if asistio is True else ("no vino" if asistio is False else "sin marcar"),
+            "asistencia_estado": asistencia_estado(asistio, fi.get("fecha_j1"), ayer),
             "calificado": "sí" if fi.get("calificado") is True else ("no" if fi.get("calificado") is False else "pendiente"),
             "cobrado_registrado_usd": cobrado,
             "pago_registrado": "sí (sin corroboración de Eva)" if (cobrado or 0) > 0 else "sin pago registrado en MaKo",
@@ -297,6 +400,28 @@ def conciliaciones(D, N, ci_fn, p2p_fn, desc_fn, ventanas):
                           [("Atribuidos (lista)", a["atribuidos_lista"]), ("Sin atribución (lista)", a["sin_atribucion_lista"]),
                            ("Filas por anuncio (Dashboard)", a["atribuidos_dashboard"]), ("«(sin dato)» (Dashboard)", a["sin_dato_dashboard"])],
                           a["atribuidos_dashboard"], a["atribuidos_lista"], tol=0, metricas=["leads_atribuidos", "leads_sin_atribucion"]))
+    # 4b. etapa, marca de calificación y asistencia: tres particiones del mismo universo y su concordancia con el Dashboard
+    for w in ventanas:
+        dm = N["dimensiones"][w]
+        u = dm["universo"]
+        out.append(_c(f"marca_{w}", f"Marca de calificación (sí + no + pendiente) = universo de leads ({w})",
+                      [(k, v_) for k, v_ in dm["marca"].items()], u, sum(dm["marca"].values()), tol=0, metricas=["calificacion"]))
+        out.append(_c(f"etapa_{w}", f"Etapa actual (suma de etapas) = universo de leads ({w})",
+                      [("Etapas distintas", len(dm["etapa"]))], u, sum(dm["etapa"].values()), tol=0, metricas=["calificacion"]))
+        out.append(_c(f"asistencia_{w}", f"Asistencia (asistió + no vino + sin marcar + aún no ocurrió + sin fecha) = universo de leads ({w})",
+                      [(k, v_) for k, v_ in dm["asistencia"].items()], u, sum(dm["asistencia"].values()), tol=0, metricas=["asistencia"]))
+        cal_d = num(((D.t(w, "crm_total") or {}).get("tot") or {}).get("calificados"))
+        if cal_d is not None:
+            out.append(_c(f"calificados_{w}", f"Calificados del Dashboard = leads con marca «sí» en la lista individual ({w})",
+                          [("Marca «sí» (lista)", dm["marca"]["sí"])], cal_d, dm["marca"]["sí"], tol=0, metricas=["calificacion"]))
+        asi_d = num(((D.t(w, "crm_total") or {}).get("tot") or {}).get("asistencias"))
+        if asi_d is not None:
+            out.append(_c(f"asistieron_{w}", f"Asistieron (Dashboard, por alta) = leads con asistencia «asistió» en la lista individual ({w})",
+                          [("«asistió» (lista)", dm["asistencia"]["asistió"])], asi_d, dm["asistencia"]["asistió"], tol=0, metricas=["asistencia"]))
+        out.append(_c(f"califsubconj_{w}", f"Numerador ⊆ denominador: calificados «sí» que además asistieron = calificados «sí» ({w})",
+                      [("Calificados «sí» que asistieron", dm["calificado_si_y_asistio"])], dm["calificado_si"], dm["calificado_si_y_asistio"], tol=0,
+                      nota="Si no cierra, «calificados ÷ asistieron» mezcla poblaciones distintas y no es una tasa (leads «sí» sin asistencia registrada: "
+                           + (", ".join(str(i) for i in dm["calificados_sin_asistencia_registrada"]) or "ninguno") + ").", metricas=["calificado_subconjunto"]))
     # 5. reuniones: calendario vs metricas_negocio en el rango común
     rc = N["reuniones"].get("contraste_rango_comun")
     if rc:
@@ -340,12 +465,25 @@ def rechazadas(concs):
     return r
 
 
+# Métricas NO CALCULABLES por falta de información (no es una inconsistencia: faltan los datos y alguien tiene que aportarlos).
+# Distintas de las RECHAZADAS (hay datos pero una identidad no cierra). Cada una dice qué falta y quién lo aporta.
+NO_CALCULABLES = [
+    {"metrica": "Tasa de cierre real", "motivo": "falta información", "falta": "pagos efectivos por cliente (primer pago, fecha, importe) y su vínculo con el lead", "quien": "Eva (plantillas de pagos) + Joan (mapa de identificadores)"},
+    {"metrica": "CAC real", "motivo": "falta información", "falta": "ventas cerradas reales y costos de adquisición completos (publicidad, comisiones, equipo)", "quien": "Eva"},
+    {"metrica": "ROAS real", "motivo": "falta información", "falta": "cobros reales atribuibles al período y a la campaña", "quien": "Eva + Joan"},
+    {"metrica": "Margen de contribución", "motivo": "falta información", "falta": "costos directos de entrega y costos operativos con período de imputación", "quien": "Eva + Joan"},
+    {"metrica": "Beneficio neto", "motivo": "falta información", "falta": "declaración de completitud de costos con período, categorías y fuentes", "quien": "Eva"},
+    {"metrica": "Pérdida confirmada de oportunidades", "motivo": "falta información", "falta": "motivo y fecha de pérdida registrados por el responsable de cada oportunidad", "quien": "Joan"},
+]
+
+
 # Nombre lógico de la identidad -> claves de `MET` (incluye los ratios derivados). «NO_TABLERO»: afectan tablas que no son métricas del tablero.
 MAPA_METRICAS = {
     "consultas": [], "guiones": [], "cuotas": [], "leads_sin_atribucion": [],
     "gasto_ci": ["gasto_ci", "cpc_enlace_ci", "cpm_ci", "costo_vista_meta_ci", "costo_agenda_meta_ci", "costo_lead_atrib_ci", "costo_agenda_atrib_ci"],
     "gasto_p2p": ["gasto_p2p"], "gasto_cuenta": ["gasto_cuenta"],
-    "leads": ["leads", "conv_agenda"],
+    "leads": ["leads"],
+    "calificacion": ["calif_alta", "conv_calif"], "calificado_subconjunto": ["conv_calif"], "asistencia": ["asist_alta", "conv_asist"],
     "leads_atribuidos": ["leads_atrib_ci", "agendas_atrib_ci", "costo_lead_atrib_ci", "costo_agenda_atrib_ci"],
     "r1_programadas": ["r1_prog", "show_piso", "cobertura_marcado"], "r1_realizadas": ["r1_real", "show_piso", "show_marcadas", "cobertura_marcado"],
     "r1_no_vino": ["r1_noshow", "show_marcadas", "cobertura_marcado"], "r1_sin_marcar": ["r1_sinmarcar"],
@@ -380,6 +518,7 @@ def construir(D, clasif, ci_fn, p2p_fn, desc_fn, ventanas, llamadas_http=None, b
     N["leads"] = filas
     ws = [w for w in ventanas if w in D.vent]
     N["atribucion"] = {w: atribucion(filas, D, w) for w in ws}
+    N["dimensiones"] = {w: dimensiones(filas, D, w) for w in ws}
     N["bordes_utc_art"] = bordes_utc_art(filas, D, ws)
     N["discrepancias"] = discrepancias(filas, D, "ult90")
     N["reuniones"] = reuniones_cobertura(D)
