@@ -1,3 +1,5 @@
 salidas/
 __pycache__/
 clasificacion_negocio.json
+entradas/
+tests/privado/

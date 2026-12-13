@@ -19,6 +19,17 @@
       "/thank-you",
       "/thanks"
     ],
-    "reglas": []
+    "reglas": [
+      {
+        "contiene": "landing-ci.example.com",
+        "negocio": "CI",
+        "evidencia": "(ejemplo) de qué evidencia sale que esta página es de CI"
+      },
+      {
+        "contiene": ".preview.example.com",
+        "negocio": "prueba",
+        "evidencia": "(ejemplo) dominios de vista previa"
+      }
+    ]
   }
 }

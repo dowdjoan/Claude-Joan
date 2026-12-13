@@ -197,6 +197,8 @@ def partir_meta(cli, D, cov, clasif, ventanas):
                 nota = []
                 if dif is not None and abs(dif) > 0.05:
                     nota.append(f"gasto de filas {g_f:.2f} vs campaña {g_c:.2f} (dif {dif:+.2f})")
+                if nivel == "anuncio" and n_esp is not None and n_esp > n_ok:
+                    nota.append(f"la campaña tiene {int(n_esp)} anuncios distintos pero el Dashboard devolvió {n_ok} filas: agrupa por nombre y los repetidos quedan en una sola fila (ID ambiguo)")
                 if fuera and nivel != "anuncio":
                     truncadas += fuera
                 cov.add(f"meta_{nivel} · campaña {cid}", w, esperado=int(n_esp) if n_esp is not None else None,
@@ -476,3 +478,243 @@ def cohortes(ops, hoy):
             base[f"calificados_hoy_entre_elegibles_{t}d"] = sum(1 for a, o in elig if o["calificacion_comercial_registrada"] == "sí")
         filas.append(base)
     return filas
+
+
+# ----------------------------------------------------------------------------- landing / VSL / trazabilidad
+def pagina_ci(clasif):
+    """Dominio de la landing de producción de CI según la configuración (regla con negocio CI y `contiene`)."""
+    for r in clasif.paginas.get("reglas") or []:
+        if r.get("negocio") == CI and r.get("contiene"):
+            return r["contiene"].strip("/")
+    return None
+
+
+def _rangos(desde, hasta, tope=45):
+    from datetime import timedelta
+    out, d = [], desde
+    while d <= hasta:
+        h = min(d + timedelta(days=tope - 1), hasta)
+        out.append((d, h))
+        d = h + timedelta(days=1)
+    return out
+
+
+def _json_op(r):
+    return (r.get("json") or {}).get("resultado") if r.get("ok") else None
+
+
+def extraer_landing(cli, D, cov, clasif):
+    """Qué mide MaKo de la landing y del VSL, y qué se puede controlar para comparar versiones del video.
+
+    Solo GET de lectura. No arma ninguna conclusión de «mejor/peor»: documenta qué controles son posibles."""
+    L = {"disponible": False, "notas": []}
+    D.landing = L
+    dom = pagina_ci(clasif)
+    L["landings_declaradas"] = _json_op(cli.op("listar_landings"))
+    L["videos_nombrados"] = _json_op(cli.op("listar_videos_landing"))
+    L["serie_vsl"] = _json_op(cli.op("serie_vsl"))
+    if not dom:
+        L["notas"].append("No hay una página CI configurada en clasificacion_negocio.json (paginas.reglas): no se audita la landing.")
+        return L
+    url = "https://" + dom
+    L["url"] = url
+    L["cambios_landing"] = _json_op(cli.op("cambios_landing", {"url": url}))
+    L["comportamiento"] = _json_op(cli.op("comportamiento_landing", {"url": url}))
+    # plays por día y video (Dashboard `vsl`), partido en tramos de ≤45 días por el tope de 50 filas
+    d90, h90 = D.vent["ult90"]
+    dias = {}
+    claves = []
+    errores = 0
+    for d, h in _rangos(d90, h90):
+        t = cli.dash(dict(c="vsl", m="reproducciones", dim="dia", nivel="det", fecha=None, lim=LIM, desde_fijo=None, des="video"),
+                     d.isoformat(), h.isoformat(), etq=f"vsl_dia_video|{d}|{h}")
+        if not t["ok"] or not t.get("cruce"):
+            errores += 1
+            continue
+        cr = t["cruce"]
+        claves = cr.get("claves") or claves
+        for f, cel in zip(t["filas"], cr.get("celdas") or []):
+            dias[f["c"] if f.get("c") else f["k"]] = (f["k"], dict(zip(cr["claves"], cel)))
+        cov.add("vsl plays por día y video", f"{d}..{h}", recuperadas=len(t["filas"]), truncadas=t.get("fuera") or 0)
+    # días en formato dd/mm -> se reconstruyen fechas completas a partir del rango pedido
+    L["serie_dia_video"] = dias
+    L["videos_con_plays"] = {}
+    # primer y último día con plays por video (la clave del Dashboard es la etiqueta dd/mm del día)
+    from datetime import timedelta
+    fechas = []
+    d = d90
+    while d <= h90:
+        fechas.append(d)
+        d += timedelta(days=1)
+    etiqueta = {f.strftime("%d/%m"): f for f in fechas}
+    for etq, (k, vals) in dias.items():
+        f = etiqueta.get(etq) or etiqueta.get(k)
+        if not f:
+            continue
+        for v, n_ in vals.items():
+            if (num(n_) or 0) > 0:
+                x = L["videos_con_plays"].setdefault(v, {"desde": f, "hasta": f, "plays": 0, "dias_con_plays": 0})
+                x["desde"], x["hasta"] = min(x["desde"], f), max(x["hasta"], f)
+                x["plays"] += num(n_)
+                x["dias_con_plays"] += 1
+    L["segmentos"] = []
+    segs = sorted(((v, x) for v, x in L["videos_con_plays"].items() if x["plays"] >= 10), key=lambda t: t[1]["desde"])
+    for v, x in segs:
+        d, h = x["desde"], x["hasta"]
+        ret = _json_op(cli.op("retencion_landing", {"url": url, "desde": d.isoformat(), "hasta": h.isoformat()}))
+        vis = cli.dash(dict(c="visitas", m="visitas,visitantes", dim=None, nivel="kpi", fecha=None, lim=None, desde_fijo=None, des=None,
+                            filtros=[{"campo": "pagina", "valores": [dom]}]), d.isoformat(), h.isoformat(), etq=f"visitas_pagina_ci|{d}|{h}")
+        seg = {"video": v, "desde": d.isoformat(), "hasta": h.isoformat(), "dias": (h - d).days + 1, "plays_dashboard": x["plays"],
+               "visitas": num(vis["tot"].get("visitas")) if vis["ok"] else None,
+               "visitantes": num(vis["tot"].get("visitantes")) if vis["ok"] else None, "retencion_medida": None}
+        if ret:
+            seg["retencion_medida"] = ret.get("medido")
+            for vd in ret.get("videos", []):
+                if (vd.get("titulo") or "").strip() == v.strip():
+                    seg["video_id"], seg["duracion_s"] = vd.get("video_id"), vd.get("duracion_segundos")
+                    for tipo in ("todos", "dieron_play"):
+                        t_ = vd.get(tipo) or {}
+                        pp = {c["corte"]: c["porcentaje"] for c in t_.get("por_porcentaje", [])}
+                        pm = {c["minuto"]: c["porcentaje"] for c in t_.get("por_minuto", [])}
+                        seg[tipo] = {"arrancaron": t_.get("arrancaron"), "medidos": t_.get("medidos"), "p25": pp.get(25), "p50": pp.get(50),
+                                     "p75": pp.get(75), "p100": pp.get(100), "min1": pm.get(1), "min2": pm.get(2), "min3": pm.get(3)}
+        L["segmentos"].append(seg)
+    L["disponible"] = True
+    cov.add("auditoría landing/VSL", "ult90", recuperadas=len(L["segmentos"]), errores=errores)
+    return L
+
+
+def _qs(url):
+    from urllib.parse import urlparse, parse_qs
+    try:
+        return {k: v[0] for k, v in parse_qs(urlparse(url).query).items()}
+    except ValueError:
+        return {}
+
+
+def extraer_tracking(cli, D, cov, clasif, dias=90):
+    """Cadena anuncio → visitante → lead usando `tracking_lead` (solo lectura). Guarda solo derivados:
+    nunca el nombre del lead, ni la URL completa, ni identificadores de clic."""
+    from datetime import timedelta
+    D.tracking = {}
+    ids = [i for i, x in D.universo.items() if x.get("ficha") and not x["ficha"].get("error")]
+    err = 0
+    for i in ids:
+        r = cli.op("tracking_lead", ruta_vars={"id": i})
+        if not r["ok"]:
+            err += 1
+            continue
+        res = (r["json"].get("resultado") or {})
+        if res.get("sin_datos"):
+            D.tracking[i] = {"visitante": False}
+            continue
+        utm = {}
+        pageviews = 0
+        for e in res.get("eventos") or []:
+            if e.get("tipo") == "pageview" and e.get("landing_url"):
+                pageviews += 1
+                q = _qs(e["landing_url"])
+                if q.get("utm_campaign") and not utm:
+                    utm = {"campana_id": q.get("utm_campaign"), "anuncio_id": q.get("utm_content"), "conjunto_id": q.get("utm_term"),
+                           "fuente": q.get("utm_source"), "medio": q.get("utm_medium"), "fbclid": bool(q.get("fbclid"))}
+        v = res.get("vsl") or {}
+        D.tracking[i] = {"visitante": True, "visitas": (res.get("visitas") or {}).get("total"),
+                         "min_hasta_datos": res.get("minutos_desde_la_primera_visita"), "dejo_datos": bool(res.get("dejo_sus_datos")),
+                         "eventos_recortados": bool(res.get("eventos_recortados")), "pageviews_en_eventos": pageviews, "utm": utm or None,
+                         "plays": v.get("plays"), "max_pct": v.get("max_pct"),
+                         "videos": [{"id": x.get("videoId"), "titulo": x.get("titulo"), "plays": x.get("plays"), "max_pct": x.get("maxPct")}
+                                    for x in v.get("por_video") or [] if (x.get("plays") or 0) > 0]}
+    cov.add("tracking_lead (landing/VSL por lead)", "ult90", esperado=len(ids), recuperadas=len(D.tracking), unicas=len(D.tracking), errores=err)
+
+
+def cadena(D, w, clasif):
+    """Cobertura de cada eslabón de la cadena para los leads con alta en la ventana."""
+    uni = getattr(D, "universo", {}) or {}
+    d, h = (x.isoformat() for x in D.vent[w])
+    leads = [x for x in uni.values() if d <= x["alta"] <= h]
+    tr = getattr(D, "tracking", {}) or {}
+    n_ = len(leads)
+
+    def cuenta(f):
+        return sum(1 for x in leads if f(x))
+    con_ficha = cuenta(lambda x: x.get("ficha") and not x["ficha"].get("error"))
+    con_anuncio = cuenta(lambda x: (x.get("ficha") or {}).get("anuncio_id"))
+    con_vis = cuenta(lambda x: tr.get(x["id"], {}).get("visitante"))
+    con_utm = cuenta(lambda x: (tr.get(x["id"]) or {}).get("utm"))
+    concuerda = cuenta(lambda x: (tr.get(x["id"]) or {}).get("utm") and (x.get("ficha") or {}).get("anuncio_id")
+                       and str(tr[x["id"]]["utm"].get("anuncio_id")) == str((x["ficha"]).get("anuncio_id")))
+    difiere = cuenta(lambda x: (tr.get(x["id"]) or {}).get("utm") and (x.get("ficha") or {}).get("anuncio_id")
+                     and str(tr[x["id"]]["utm"].get("anuncio_id")) != str(x["ficha"].get("anuncio_id")))
+    con_play = cuenta(lambda x: (tr.get(x["id"]) or {}).get("plays"))
+    con_agenda = cuenta(lambda x: (x.get("ficha") or {}).get("fecha_agenda"))
+    con_r1 = cuenta(lambda x: (x.get("ficha") or {}).get("asistio_j1"))
+    cal = cuenta(lambda x: (x.get("ficha") or {}).get("calificado"))
+    pago = cuenta(lambda x: (num(x.get("cobrado_usd")) or 0) > 0)
+    return {"ventana": w, "leads": n_, "eslabones": [
+        ("Lead con ficha leída", con_ficha, "verificado"),
+        ("Lead con anuncio de origen declarado por MaKo (campaña + anuncio)", con_anuncio, "registrado sin corroboración"),
+        ("Lead con visitante registrado (visitor_id → landing/VSL)", con_vis, "registrado"),
+        ("…con UTM de anuncio en alguna visita (campaña + anuncio)", con_utm, "registrado (solo los últimos 60 eventos)"),
+        ("…UTM coincide con el anuncio declarado en la ficha", concuerda, "calculado"),
+        ("…UTM difiere del anuncio declarado en la ficha", difiere, "calculado: investigar"),
+        ("Lead con play de VSL", con_play, "registrado"),
+        ("Lead con reunión agendada (fecha de agenda; sin Booking UID)", con_agenda, "registrado: el UID de Cal.com no se expone"),
+        ("Lead con R1 marcada como asistida", con_r1, "registrado"),
+        ("Lead con calificación comercial registrada", cal, "registrado"),
+        ("Lead con oferta presentada", None, "no disponible: MaKo no tiene el campo"),
+        ("Lead con aceptación verificable", None, "no disponible: MaKo no tiene el campo"),
+        ("Lead con cobro registrado (sin corroboración de Eva)", pago, "registrado sin corroboración")]}
+
+
+# ----------------------------------------------------------------------------- controles de calidad (Fase 6)
+def fuentes_vencidas(D):
+    """Tablas del Dashboard cuyos datos terminan antes que la ventana pedida (fuente atrasada)."""
+    out = []
+    for w, (d, h) in D.vent.items():
+        for k, t in (D.w.get(w) or {}).items():
+            dh = t.get("datos_hasta") if isinstance(t, dict) else None
+            if dh and dh < h.isoformat():
+                out.append({"ventana": w, "fuente": k, "datos_hasta": dh, "ventana_hasta": h.isoformat()})
+    return out
+
+
+def verificar_ratios(metricas, tolerancia=0.011):
+    """Recalcula cada ratio de `datos.json` (valor ≈ numerador ÷ denominador × k, con k en 1, 100, 1000).
+    -> lista de métricas/ventanas cuyo valor no se puede reproducir desde su numerador y denominador."""
+    malos = []
+    for clave, por_ventana in metricas.items():
+        for w, x in por_ventana.items():
+            v, nu, de = x.get("valor"), x.get("numerador"), x.get("denominador")
+            if nu is None or de is None:
+                continue
+            if de == 0:
+                if v is not None:
+                    malos.append({"metrica": clave, "ventana": w, "motivo": "denominador 0 con valor informado"})
+                continue
+            if v is None:
+                malos.append({"metrica": clave, "ventana": w, "motivo": "tiene numerador y denominador pero no valor"})
+                continue
+            if not any(abs(v - nu / de * k) <= max(tolerancia, abs(v) * 1e-6) for k in (1, 100, 1000)):
+                malos.append({"metrica": clave, "ventana": w, "motivo": f"valor {v} no sale de {nu}/{de}"})
+    return malos
+
+
+def verificar_salidas(carpeta, fecha, requeridos):
+    """Archivos del día: existen, no están vacíos, los CSV tienen encabezado y los JSON parsean. -> lista de problemas."""
+    carpeta = Path(carpeta)
+    problemas = []
+    for r in requeridos:
+        ext = ".md" if r in ("reporte", "resumen") else ".json" if r in ("calidad-datos", "datos", "cambios", "manifest") else ".csv"
+        ruta = carpeta / f"{r}-{fecha}{ext}"
+        if not ruta.exists():
+            problemas.append(f"falta {ruta.name}")
+        elif ruta.stat().st_size == 0:
+            problemas.append(f"vacío {ruta.name}")
+        elif ext == ".json":
+            try:
+                json.loads(ruta.read_text(encoding="utf-8"))
+            except ValueError:
+                problemas.append(f"JSON inválido {ruta.name}")
+        elif ext == ".csv" and not ruta.read_text(encoding="utf-8").strip():
+            problemas.append(f"CSV sin encabezado {ruta.name}")
+    return problemas
