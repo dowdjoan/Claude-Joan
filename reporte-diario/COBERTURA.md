@@ -1,3 +1,5 @@
+> **V4:** el mapa actualizado de fuentes está en `docs/03_mapa_fuentes.md` y lo no disponible en `docs/06_datos_no_disponibles.md`. Lo de abajo es la base V3; la clasificación P2P ya no es por nombre sino por ID.
+
 # Cobertura: qué parte del reporte puede dar la API de MaKo
 
 Verificado con datos reales (corrida 2026-12-12). Solo lecturas con costo `gratis`; las `externo`, `ia` y `dinero` quedan fuera de la lista cerrada.

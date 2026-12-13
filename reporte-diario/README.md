@@ -2,7 +2,11 @@
 
 Extractor de **solo lectura** para la API de MaKo. Genera un reporte Markdown con estructura fija (cabecera, índice, A, bloques 1 a 9 y G), un CSV largo, un CSV chico de KPI para comparar días y un JSON con identificadores.
 
-## Estado (v3.0)
+## Estado (V4.0-a1, en validación — ver `docs/ESTADO_V4.md`)
+
+V4 amplía la V3 (no la reemplaza): clasificación CI/P2P por ID, cobertura por consulta, conciliación de leads, oportunidades de todas las bandas, landing/VSL, cadena de trazabilidad, ingesta de Eva y Joan y 12 archivos diarios con `manifest`. Documentación en `docs/`; plantillas en `plantillas/`; configuración local de campañas en `clasificacion_negocio.json` (ignorada por git; modelo en `clasificacion_negocio.ejemplo.json`).
+
+### Estado de la V3 (base)
 
 - Probado contra datos reales de MaKo (corrida del 2026-12-12, ~370 llamadas, ~4 minutos).
 - Fuente principal: el Dashboard de MaKo (`/api/v1/metricas/dashboard/datos`) más las lecturas fijas `metricas_negocio`, `resumen_marketing`, `ingresos`, etc.
