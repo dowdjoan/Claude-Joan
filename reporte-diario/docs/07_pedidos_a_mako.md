@@ -9,6 +9,6 @@
 7. **Campos estructurados de venta**: oferta presentada, monto ofertado, aceptación, contrato, primer pago, y «Ingreso estimado» expuesto por API.
 8. **Historial de cambios de campañas** (presupuesto, estado, audiencia, creativo, evento de optimización, puja) y **alcance único** por período.
 9. **Nombres reales** (o IDs estables) de closers y clientes en la API.
-10. **Aclarar la semántica** de las etapas internas: `ganado` = «Calificado»; «Cerrados» puede tener oportunidades abiertas; carpeta «Seguimientos» clasificada como descartado.
+10. **Aclarar la semántica** de las etapas internas: `ganado` = «Calificado» (podía pagar y no cerró; no es venta); venta cerrada = al menos un pago; «Cerrados» puede tener oportunidades abiertas; carpeta «Seguimientos» clasificada como descartado.
 11. **Tipo de cambio y moneda original** en pagos/inversión de clientes (hoy se devuelve en USD derivado).
 12. Que el filtro `created_at` de `crm/leads` compare en la zona del negocio (hoy compara el día UTC y difiere del Dashboard en leads cercanos a medianoche).

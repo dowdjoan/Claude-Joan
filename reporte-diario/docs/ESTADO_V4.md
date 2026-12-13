@@ -18,8 +18,13 @@ Criterio: no se declara terminada. Este archivo separa lo que pasa, lo que falla
 - Reconciliación 9 clientes de cartera vs 12 registros de entrega: pendiente.
 - Cohortes: calculadas por fecha de alta; por reunión/aceptación/pago no hay fechas registradas.
 
+## Definiciones confirmadas por JuanFran (13/12)
+- Solo se analizan campañas de Código Inmobiliario; las campañas sin ID confirmado como CI quedan «desconocido» y fuera de los ratios de CI.
+- **Venta cerrada** = al menos un pago registrado (suele ser ~50% upfront). **Calificado** = lead que podía pagar y no cerró.
+- Toda la cartera de clientes es de Código Inmobiliario (sin P2P).
+
 ## Depende de terceros
-- **JuanFran / Joan:** aprobar `estados_comerciales.json`; confirmar clasificación de 5 campañas antiguas con «P2P» en el nombre; qué etapa es venta cerrada («Cerrados» vs «Calificado»); si la cartera de 9 clientes incluye P2P; nombres reales de closers; autorizar operaciones externas / conectar Wistia; reenviar la checklist del analista de crecimiento.
+- **JuanFran / Joan:** aprobar el resto de `estados_comerciales.json` (Joan); confirmar qué es la etapa «Cerrados»; equivalencia 9 clientes de cartera ↔ 12 registros de entrega; nombres reales de closers; autorizar operaciones externas / conectar Wistia; reenviar la checklist del analista de crecimiento.
 - **Joan:** WhatsApp / outbound / referidos / orgánico / ofertas / resultados de clientes (`docs/09_ingesta_joan.md`).
 - **Eva:** contratos, pagos, costos y tipos de cambio (`docs/08_ingesta_eva.md`).
 - **MaKo:** pedidos técnicos en `docs/07_pedidos_a_mako.md`.

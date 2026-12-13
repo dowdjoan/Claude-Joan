@@ -388,6 +388,8 @@ def cargar_estados(ruta=None):
         return {"etapas": {}, "estado_de_aprobacion": "diccionario no encontrado"}
 
 
+CLIENTE_CON_PAGO = "sí (≥1 pago registrado en MaKo)"
+SIN_PAGO = "sin pago registrado en MaKo"
 NR = "no registrado"
 COLS_OPORT = ["lead_id", "alta_utc", "edad_dias", "etapa_mako", "etapa_key", "banda", "estado_registrado_mako", "estado_comercial_propuesto",
               "calificacion_comercial_registrada", "oferta_presentada", "aceptacion_verificable", "contrato", "primer_pago",
@@ -426,7 +428,7 @@ def oportunidades(D, clasif, hoy, estados):
             "calificacion_comercial_registrada": ("sí" if fi.get("calificado") else ("no" if fi.get("calificado") is not None else "desconocido")) if fi else "sin ficha",
             "oferta_presentada": NR, "aceptacion_verificable": NR, "contrato": NR,
             "primer_pago": "registrado sin corroboración" if cobrado and cobrado > 0 else NR,
-            "cliente_ganado": "no verificable",
+            "cliente_ganado": CLIENTE_CON_PAGO if cobrado and cobrado > 0 else SIN_PAGO,
             "cliente_perdido": "descalificado (registrado)" if ek == "descal" else ("registrado en MaKo, a confirmar" if ek == "perdido" else "no"),
             "oportunidad_abierta": "sí" if prop == "oportunidad_abierta" else "no",
             "postergada": "sí" if prop == "postergada" else "no",

@@ -553,7 +553,8 @@ METRICAS = [
     M("eco", "vendido", "Vendido registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "vendido"))),
     M("eco", "cobrado", "Cobrado registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "cobrado"))),
     M("eco", "pendiente", "Pendiente registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "pendiente"))),
-    M("eco", "cierres_rev", "Cierres registrados en MaKo", "n", lambda D, w: v(D.tot(w, "revenue_total", "cierres"))),
+    M("eco", "primeros_pagos", "Clientes con primer pago en la ventana (venta cerrada = ≥1 pago)", "n", lambda D, w: v(n((D.op_json(w, "ingresos") or {}).get("clientes_con_primer_pago_en_ventana")))),
+    M("eco", "cierres_rev", "Cierres con monto en el Dashboard de ingresos de MaKo (referencia)", "n", lambda D, w: v(D.tot(w, "revenue_total", "cierres"))),
 ]
 ETIQ_BLOQUE = {"pub": "Publicidad (solo campañas de Código Inmobiliario)", "lan": "Landing y VSL",
                "crm": "Funnel por fecha de alta del lead", "reu": "Reuniones por fecha de reunión",
@@ -679,7 +680,7 @@ def bloque_cabecera(D, hoy, ahora, version):
 
 RESUMEN = ["gasto_ci", "ctr_enlace_ci", "cpc_enlace_ci", "cpm_ci", "agenda_meta_ci", "costo_agenda_meta_ci", "leads",
            "agendas_alta", "r1_prog", "r1_real", "r1_noshow", "r1_sinmarcar", "cobertura_marcado", "calif_alta",
-           "visitas_ci", "visitantes_ci", "play_rate", "cierres_rev", "vendido", "cobrado", "pendiente"]
+           "visitas_ci", "visitantes_ci", "play_rate", "primeros_pagos", "cierres_rev", "vendido", "cobrado", "pendiente"]
 
 
 def bloque_resumen(D, MET):
@@ -794,7 +795,7 @@ def bloque_validacion(D, MET, hoy):
                         "Meta mide eventos del píxel; el CRM mide reuniones. Sin Booking UID vinculado NO están conciliadas aunque se parezcan", "NO CONCILIADO"))
         cie = rep(D, w, "t", "ganados")
         cons.append(chk(f"Cierres {w}: MaKo cuenta {fnum(cie)} (leads con fecha de cierre en la etapa «Calificado», clave interna `ganado`) · leads hoy en etapa «Cerrados»: {n_etapa(D, 'Cerrados')} (stock)",
-                        "no se sabe cuál de las dos etapas representa la venta cerrada del negocio; el reporte no la elige", "NO CONCILIADO"))
+                        "definición de JuanFran (13/12): venta cerrada = al menos un pago (suele ser ~50% upfront); «Calificado» = podía pagar y no cerró. Los cierres de MaKo cuentan «Calificado», no pagos", "NO CONCILIADO"))
         g_anu = suma(a["gasto"] for a in anuncios_unidos(D, w) if a["neg"] == V4.CI)
         g_ci = ci(D, w, "gasto")
         if g_anu is not None and g_ci is not None:
@@ -1124,11 +1125,11 @@ def bloque_funnel(D, MET):
         fila("Ofertas presentadas", lambda w: None),
         fila("Aceptaciones comerciales", lambda w: None),
         fila("Primeros pagos (clientes con primer pago en la ventana)", pp),
-        fila("Cierres registrados (fecha de cierre)", tt("ganados")),
+        fila("Calificados por fecha de cierre registrada (etapa «Calificado»; NO es venta cerrada)", tt("ganados")),
     ]
     L += tabla_md(cab, filas)
     L += ["", f"Stock actual (no es un flujo): {n_etapa(D, 'Calificado')} leads en la etapa «Calificado» (clave interna `ganado`, la que MaKo cuenta como cierre) y {n_etapa(D, 'Cerrados')} en la etapa «Cerrados». "
-          "No está confirmado cuál de las dos representa una venta cerrada; la fila «Cierres registrados» usa solo la primera.", "",
+          "Definición confirmada por JuanFran (13/12): **venta cerrada = al menos un pago registrado** (suele ser la mitad del total, upfront); «Calificado» = lead que cumplía criterios para pagar y no cerró. Por eso las ventas cerradas se leen en «Primeros pagos» y no en «Calificados».", "",
           "«sin dato» = MaKo no lo registra o no lo expone: cancelaciones y reprogramaciones (la fecha de reunión se pisa al reagendar y una "
           "reunión cancelada deja la fecha vacía), ofertas presentadas, aceptaciones y pendientes de calificación. "
           "Pedir a Joan/closers que lo registren en el CRM.", ""]
@@ -1239,7 +1240,7 @@ def bloque_pipeline(D, hoy):
                    "Última actividad registrada", "Próximo paso", "Fecha R1", "Origen"], filas)
     L += ["", f"- Leads con estado interno **«ganado»**: {len(fl['ganados'])} {fl['ganados'][:25]}; con monto de cierre cargado: {len(fl['con_monto'])}. "
           "En este CRM la clave interna `ganado` se muestra como etapa «Calificado»: MaKo cuenta como «cierre» lo que pasa a esa etapa. "
-          f"Leads hoy en la etapa «Cerrados» (clave `st1`): {n_etapa(D, 'Cerrados')}. Qué significa cada una para el negocio **no está confirmado** (pregunta abierta para JuanFran/Joan).",
+          f"Leads hoy en la etapa «Cerrados» (clave `st1`): {n_etapa(D, 'Cerrados')}. Definición (JuanFran, 13/12): «Calificado» = podía pagar y no cerró; venta cerrada = al menos un pago. Qué es exactamente «Cerrados» sigue sin confirmarse: sin pago registrado no se toma como venta.",
           f"- Abiertas **sin próximo paso registrado**: {len(fl['sin_prox'])} {fl['sin_prox'][:25]} (MaKo no tiene campo de «próximo paso»: solo hay hitos con fecha, así que este número es estructural; de ellas calificadas: {len(fl['calif_sin_prox'])} {fl['calif_sin_prox'][:25]})",
           f"- Abiertas **sin responsable** (ni closer ni setter): {len(fl['sin_resp'])} {fl['sin_resp'][:25]}",
           f"- Abiertas con **fecha de R1 pasada y asistencia sin marcar**: {len(fl['r1_vencida'])} {fl['r1_vencida'][:25]}"]
@@ -1256,9 +1257,9 @@ def bloque_pipeline(D, hoy):
 # ----------------------------------------------------------------------------- bloque 7: economía
 def bloque_economia(D, MET):
     L = ["", "## 7. Economía del negocio", ""]
-    L.append("**Lo que sigue es lo registrado en MaKo, no las ventas reales.** Si MaKo muestra 0 cierres, significa «0 registrados»: "
-             "las ventas que se cierran fuera del CRM, o que están en una etapa que MaKo no cuenta como cierre, no aparecen. "
-             f"Hoy hay {n_etapa(D, 'Cerrados')} leads en la etapa «Cerrados» y {n_etapa(D, 'Calificado')} en «Calificado» (la que MaKo cuenta como cierre), "
+    L.append("**Lo que sigue es lo registrado en MaKo, no las ventas reales.** Venta cerrada = al menos un pago (definición de JuanFran). Si MaKo muestra 0 pagos, significa «0 registrados»: "
+             "los cobros fuera de MaKo (efectivo, transferencia) no aparecen: pendiente de Eva. "
+             f"Hoy hay {n_etapa(D, 'Cerrados')} leads en la etapa «Cerrados» y {n_etapa(D, 'Calificado')} en «Calificado» (lead que podía pagar y no cerró), "
              "sin monto cargado en ninguno. Egresos, margen y beneficio neto: **pendientes de Eva**.")
     L.append("")
     ws = [w for w in VENTANAS_TABLERO if w in D.vent]
@@ -1302,8 +1303,7 @@ def bloque_economia(D, MET):
 def bloque_clientes(D):
     L = ["", "## 8. Entrega y retención (clientes de la agencia — separado de las ventas de Código Inmobiliario)", ""]
     L.append("Fuente: conjuntos «Clients» de MaKo (cartera, entrega, cartera de la agencia). Los nombres salen anonimizados. "
-             "La inversión de cada cliente puede estar en monedas distintas y no se suma. **No está confirmado que esta cartera sea solo de Código Inmobiliario** "
-             "(la cuenta publicitaria también tiene campañas de P2P): validar con Joan.")
+             "La inversión de cada cliente puede estar en monedas distintas y no se suma. JuanFran confirmó (13/12) que **toda la cartera de clientes es de Código Inmobiliario**, sin clientes de P2P.")
     L.append("")
     def tab(spec, cab, cols, titulo):
         t = D.est_t(spec)
@@ -1404,7 +1404,7 @@ def bloque_alertas(D, MET, hoy, correcciones):
     # 4. oportunidades
     L += ["", "### Oportunidades que necesitan atención", ""]
     fl = banderas_pipeline(D, hoy)
-    L += [f"- Leads con estado interno «ganado» (etapa «Calificado») sin monto de cierre cargado: {len([i for i in fl['ganados'] if i not in fl['con_monto']])} {fl['ganados'][:20]}; leads en etapa «Cerrados»: {n_etapa(D, 'Cerrados')}",
+    L += [f"- Leads en etapa «Calificado» (podían pagar y no cerraron) sin monto de cierre cargado: {len([i for i in fl['ganados'] if i not in fl['con_monto']])} {fl['ganados'][:20]}; leads en etapa «Cerrados»: {n_etapa(D, 'Cerrados')}",
           f"- Abiertas sin próximo paso registrado: {len(fl['sin_prox'])} {fl['sin_prox'][:20]}",
           f"- Abiertas sin responsable: {len(fl['sin_resp'])} {fl['sin_resp'][:20]}",
           f"- R1 con fecha pasada y asistencia sin marcar (leads abiertos): {len(fl['r1_vencida'])} {fl['r1_vencida'][:20]}",
@@ -1817,8 +1817,8 @@ def lista_alertas(D, MET, hoy, correcciones):
     if fl["sin_resp"]:
         A_.append(["Oportunidades", f"{len(fl['sin_resp'])} leads abiertos sin responsable: {fl['sin_resp'][:12]}", EVID["A"], "listado de leads", "Asignar closer/setter"])
     if fl["ganados"]:
-        A_.append(["Oportunidades", f"{len(fl['ganados'])} leads en estado interno «ganado» (etapa «Calificado») sin monto de cierre; {n_etapa(D, 'Cerrados')} en etapa «Cerrados»",
-                   EVID["D"], "listado de leads, etapas del funnel", "JuanFran/Joan: confirmar cuál etapa es la venta cerrada"])
+        A_.append(["Oportunidades", f"{len(fl['ganados'])} leads en etapa «Calificado» (podían pagar, no cerraron); {n_etapa(D, 'Cerrados')} en etapa «Cerrados»",
+                   EVID["D"], "listado de leads, etapas del funnel", "Informativo: venta cerrada = al menos un pago"])
     prox = [x for x in D.proximas if x.get("estado") == "abierto"]
     if prox:
         A_.append(["Reuniones próximas", f"{len(prox)} reuniones en los próximos 14 días: {[x['lead_id'] for x in prox][:8]}", EVID["A"], "reuniones_proximas", "Informativo"])
@@ -1887,9 +1887,9 @@ GAPS6 = [
      "Pasar el mapa de nombres para traducirlo en el reporte, o pedir a MaKo un token con nombres"),
     ("Entrega: tiempo pago→activación, campañas activas/pausadas por cliente, tasaciones, captaciones y ventas del cliente, renovaciones", "Dashboard cartera, entrega, cartera_agencia",
      "La cartera solo trae estado, contactos, consultas y calificados", "MaKo no lo registra", "Responsable de entrega", "Definir un registro por cliente (planilla o campos en MaKo)"),
-    ("Si la cartera de 9 clientes incluye clientes de P2P", "cartera, cartera_agencia", "Los nombres vienen anonimizados", "Limitación de acceso", "Joan", "Confirmar qué clientes son de cada negocio"),
-    ("Cuál etapa representa la venta cerrada («Calificado» o «Cerrados»)", "etapas del funnel, listado de leads, metricas_negocio", "MaKo cuenta como cierre la clave interna `ganado`, que en este CRM se llama «Calificado»", "Definición de negocio pendiente",
-     "JuanFran / Joan", "Confirmar la definición y, si corresponde, renombrar o reasignar etapas en el CRM (lo hace el equipo, no este reporte)"),
+    ("Qué significa exactamente la etapa «Cerrados» (sin pago registrado no se toma como venta)", "etapas del funnel, listado de leads", "Puede contener oportunidades abiertas", "Definición pendiente",
+     "JuanFran / Joan", "Confirmar qué representa; la venta cerrada ya está definida como al menos un pago"),
+    ("Conciliar 9 clientes de la cartera (todos de Código Inmobiliario) contra 12 registros de entrega", "cartera, entrega", "Nombres anonimizados; no hay clave común", "Limitación de acceso", "Joan", "Pasar la equivalencia cliente ↔ registro de entrega"),
 ]
 
 
@@ -2204,7 +2204,7 @@ def bloque_oportunidades_v4(D, hoy):
     est = V4.cargar_estados()
     L += [f"Diccionario de estados: `estados_comerciales.json` — **{est.get('estado_de_aprobacion')}**. "
           "Los estados se mantienen separados: lo que MaKo no registra (oferta, aceptación, contrato) figura como «no registrado», nunca se infiere. "
-          "La etapa interna `ganado` es «Calificado» y la etapa «Cerrados» puede contener oportunidades abiertas: ninguna se toma como venta.", ""]
+          "Venta cerrada = al menos un pago registrado (JuanFran, 13/12); la etapa interna `ganado` es «Calificado» (podía pagar y no cerró) y «Cerrados» sin pago no se toma como venta.", ""]
     por = {}
     for o in ops:
         k = (o["banda"], o["etapa_mako"], o["estado_comercial_propuesto"])

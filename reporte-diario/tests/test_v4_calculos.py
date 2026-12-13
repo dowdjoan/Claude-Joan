@@ -111,12 +111,13 @@ class TestOportunidades(unittest.TestCase):
     def test_ganado_y_cerrados_no_son_venta(self):
         D = self.armar()
         ops = {o["lead_id"]: o for o in V4.oportunidades(D, V4.Clasificador(CFG), date(2026, 2, 1), V4.cargar_estados())}
-        self.assertEqual(ops[1]["cliente_ganado"], "no verificable")
+        self.assertEqual(ops[1]["cliente_ganado"], V4.SIN_PAGO)
         self.assertEqual(ops[1]["estado_comercial_propuesto"], "calificacion_comercial_registrada")
         self.assertEqual(ops[1]["oferta_presentada"], V4.NR)
         self.assertEqual(ops[1]["primer_pago"], V4.NR)
         self.assertEqual(ops[2]["estado_comercial_propuesto"], "resultado_desconocido")
-        self.assertEqual(ops[2]["cliente_ganado"], "no verificable")
+        self.assertEqual(ops[2]["cliente_ganado"], V4.SIN_PAGO)
+        self.assertEqual(ops[3]["cliente_ganado"], V4.CLIENTE_CON_PAGO)
         self.assertEqual(ops[2]["negocio"], "sin atribución a campaña")
         self.assertEqual(ops[3]["primer_pago"], "registrado sin corroboración")
         self.assertEqual(ops[3]["negocio"], V4.P2P)
