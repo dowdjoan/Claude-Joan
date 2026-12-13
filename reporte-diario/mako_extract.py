@@ -72,6 +72,8 @@ OPS = {
     "leads":                     ("/api/v1/crm/leads", {}),
     "ficha_lead":                ("/api/v1/crm/leads/{id}", {}),
     "hitos_lead":                ("/api/v1/crm/leads/{id}/hitos", {}),
+    "llamadas":                  ("/api/v1/calendario/llamadas", {}),
+    "reuniones_prox":            ("/api/v1/crm/reuniones/proximas", {}),
 }
 CON_RANGO = ["metricas_negocio", "resumen_marketing", "ingresos", "agendas_meta_crm", "embudo_maduro",
              "rendimiento_anuncios"]
@@ -81,8 +83,8 @@ ESTADO = ["mrr", "ciclo_venta", "cobros_pendientes", "estado_leads", "etapas_fun
 # ----------------------------------------------------------------------------- consultas del Dashboard
 # nivel «kpi»: totales (se piden también para ayer_previo, que sirve para detectar correcciones).
 # nivel «det»: desgloses (solo ventanas del tablero).
-def S(c, m, dim=None, nivel="det", fecha=None, lim=None, desde_fijo=None):
-    return dict(c=c, m=m, dim=dim, nivel=nivel, fecha=fecha, lim=lim, desde_fijo=desde_fijo)
+def S(c, m, dim=None, nivel="det", fecha=None, lim=None, desde_fijo=None, des=None):
+    return dict(c=c, m=m, dim=dim, nivel=nivel, fecha=fecha, lim=lim, desde_fijo=desde_fijo, des=des)
 
 META6 = "gasto,impresiones,clics,leads,agendas,vistas_landing"
 CRM7 = "leads,agendas,asistencias,calificados,cierres,vendido,cobrado"
@@ -123,6 +125,8 @@ SPECS = {
     "scroll_pagina":  S("scroll", "medidos,llegaron_25,llegaron_50,llegaron_75,llegaron_100", "pagina"),
     # --- economía
     "revenue_total":  S("revenue", "vendido,cobrado,pendiente,cierres,cuotas_cobradas,cuotas_pendientes", nivel="kpi"),
+    "meta_dia":       S("meta", "gasto,impresiones,clics,vistas_landing,agendas", "dia", nivel="solo28", lim=LIMITE_DASH),
+    "meta_dia_camp":  S("meta", "gasto", "dia", nivel="solo28", lim=LIMITE_DASH, des="campana"),
     "pagos_estado":   S("pagos", "monto,cobrado,pendiente,pagos,clientes", "estado", fecha="vencimiento"),
 }
 # consultas de estado (no dependen de la ventana). desde_fijo: el Dashboard las pide con rango.
@@ -228,7 +232,7 @@ class Cliente:
         if spec["c"] in ("whatsapp", "conversaciones"):
             raise PermissionError("WhatsApp no se consulta")
         p = {"conjunto": spec["c"], "metricas": spec["m"], "desde": desde, "hasta": hasta, "formato": "json"}
-        for k_spec, k_api in (("dim", "dimension"), ("fecha", "fecha"), ("lim", "limite")):
+        for k_spec, k_api in (("dim", "dimension"), ("des", "desglose"), ("fecha", "fecha"), ("lim", "limite")):
             if spec.get(k_spec):
                 p[k_api] = spec[k_spec]
         r = self._parse(*self._get(DASH, p))
@@ -246,7 +250,8 @@ def normalizar_tabla(r):
         return {"ok": True, "cols": cols, "tot": dict(zip(cols, tot)), "fuera": res.get("fuera") or 0,
                 "fecha_respuesta": r.get("fecha_respuesta"), "request_id": r.get("request_id"),
                 "datos_hasta": (r["json"]["resultado"].get("periodo") or {}).get("datos_hasta"),
-                "filas": [{"k": f.get("etiqueta"), "ref": f.get("ref"), "v": dict(zip(cols, f.get("valores", [])))}
+                "cruce": res.get("cruce"),
+                "filas": [{"k": f.get("etiqueta"), "c": f.get("clave"), "ref": f.get("ref"), "v": dict(zip(cols, f.get("valores", [])))}
                           for f in res.get("filas", [])]}
     except (KeyError, TypeError) as e:
         return {"ok": False, "status": r.get("status"), "error": f"respuesta inesperada: {e}"}
@@ -314,6 +319,8 @@ class Datos:
         self.estado = {}  # estado actual
         self.pipeline = []
         self.notas = []
+        self.reuniones, self.proximas, self.prox_por_dia, self.fichas = [], [], [], {}
+        self.previo, self.alertas, self.top5, self.validacion = None, [], [], {}
 
     def t(self, w, spec):
         r = self.w.get(w, {}).get(spec)
@@ -488,6 +495,8 @@ def extraer(cli, D, hoy):
         for sid, spec in SPECS.items():
             if w == "ayer_previo" and spec["nivel"] != "kpi" and sid != "meta_campana":
                 continue
+            if spec["nivel"] == "solo28" and w != "ult28":
+                continue
             r = cli.dash(spec, ds, hs)
             revisar_401(r)
             D.w[w][sid] = r
@@ -501,6 +510,8 @@ def extraer(cli, D, hoy):
     for sid, spec in ESTADO_DASH.items():
         D.estado[sid] = cli.dash(spec, DESDE_ESTADO, ayer)
     extraer_pipeline(cli, D)
+    extraer_reuniones(cli, D, hoy)
+    extraer_fichas(cli, D, hoy)
 
 
 def extraer_pipeline(cli, D):
@@ -525,12 +536,10 @@ def extraer_pipeline(cli, D):
         f = cli.op("ficha_lead", ruta_vars={"id": l["id"]})
         if f["ok"]:
             fl = (f["json"].get("resultado") or {}).get("lead") or {}
-            ad = fl.get("anuncio_de_origen")
-            l.update({"calificado": fl.get("calificado"), "asistio_j1": fl.get("asistio_j1"),
-                      "asistio_j2": fl.get("asistio_j2"), "fecha_j1": fl.get("fecha_junta_1"),
-                      "fecha_j2": fl.get("fecha_junta_2"), "motivo_perdida": fl.get("motivo_perdida"),
-                      "origen": fl.get("origen"), "venta_tipo": fl.get("venta_tipo"),
-                      "anuncio": (ad.get("id") or ad.get("ad_id")) if isinstance(ad, dict) else None})
+            fr = ficha_resumen(fl)
+            fr.pop("etapa_key", None)
+            l.update(fr)
+            l["venta_tipo"] = fl.get("venta_tipo")
         h = cli.op("hitos_lead", ruta_vars={"id": l["id"]})
         if h["ok"]:
             l["hitos"] = [{"hito": x.get("hito"), "fecha": (x.get("fecha") or "")[:10], "estado": x.get("estado")}
@@ -1166,6 +1175,7 @@ def bloque_economia(D, MET):
     mj = D.est_json("mrr")
     L += ["", f"**Recurrencia (MRR):** {fnum(n((mrr or {}).get('tot', {}).get('mrr')), 'usd')} USD con {fnum(n((mrr or {}).get('tot', {}).get('activas')))} suscripciones activas registradas en MaKo. "
           "Una instalación pagada por adelantado de varios meses no cuenta como MRR."]
+    L += bloque_vencimientos(D)
     L += ["", "**Sin dato (pedir a Eva):** gastos totales, comisiones, equipo, software, edición, procesamiento de pagos, devoluciones, margen de contribución, "
           "beneficio neto, CAC completo, tipo de cambio ARS/USD, movimientos entre socios, renovaciones, mantenimiento y upsells.",
           "**Sin dato (sin fuente):** costos directos de entrega, tiempo de recuperación del CAC."]
@@ -1243,6 +1253,7 @@ def bloque_alertas(D, MET, hoy, correcciones):
         if len(filas) == 5:
             break
     L += ["", "### Los cinco cambios más relevantes (cambio ≥ 20%; conteos con base ≥ 3, montos ≥ USD 30, ratios con denominador ≥ 5; ordenados por tamaño del cambio ponderado por volumen; las cohortes por alta que aún no maduraron no se rankean; una sola métrica por familia)", ""]
+    D.top5 = filas
     L += tabla_md(["Métrica", "Ventana", "Actual", "Previo", "Cambio"], filas) if filas else ["Ningún cambio supera el umbral con base suficiente."]
     # 2. pérdida de volumen
     L += ["", "### Etapas con mayor pérdida de volumen (28 días, por alta; cohortes recientes inmaduras)", ""]
@@ -1304,31 +1315,473 @@ def bloque_alertas(D, MET, hoy, correcciones):
     al = D.validacion["alertas"] if hasattr(D, "validacion") else []
     if al:
         L += ["", "Diferencias internas de hoy (bloque 1): " + "; ".join(al[:6])]
+    L += bloque_alertas_clasificadas(D, MET, hoy, correcciones)
     return L
 
 
 # ----------------------------------------------------------------------------- bloque G
-GAPS = [
-    ("Egresos, margen de contribución, beneficio neto, CAC completo, tipo de cambio, movimientos entre socios", "MaKo solo conoce el gasto de Meta", "Eva"),
-    ("Ventas reales no registradas en el CRM; renovaciones, mantenimiento y upsells", "MaKo muestra lo que se carga en el CRM", "Eva / JuanFran"),
-    ("Outbound, referidos y orgánico (contactos, respuestas, agendas, cierres, costos)", "No existe en MaKo; WhatsApp no se consulta", "Joan"),
-    ("Orgánico de Instagram", "`ver_rendimiento_redes` consulta Instagram en vivo (costo externo) y no está habilitado", "JuanFran decide"),
-    ("Booking UID de Cal.com y vínculo anuncio → reserva", "El CRM guarda origen «Cal.com» pero no el UID; sin vínculo las agendas de Meta no se concilian", "Joan / MaKo"),
-    ("Cancelaciones y reprogramaciones", "MaKo pisa la fecha de reunión al reagendar", "MaKo"),
-    ("Ofertas, aceptaciones, objeciones, próximo paso estructurado, valor potencial", "No son campos del CRM", "Closers / Joan"),
-    ("Sesiones, duración de VSL, tiempo promedio de reproducción, formularios iniciados, visitas por dispositivo", "No se exponen en la API", "MaKo"),
-    ("Alcance único y frecuencia por campaña", "MaKo no guarda alcance único; por anuncio se estima con impresiones ÷ frecuencia", "MaKo"),
-    ("Nombres reales de vendedores y clientes", "La API los anonimiza", "MaKo"),
-    ("Entrega: pago→activación, campañas activas por cliente, tasaciones, captaciones, ventas del cliente", "No están en la cartera de MaKo", "Responsable de entrega"),
-    ("Separación P2P / Código Inmobiliario en landing, VSL y cartera de clientes", "Solo las campañas de Meta se separan por nombre", "Joan"),
+# ----------------------------------------------------------------------------- v3: reuniones, trazabilidad, conciliación, alertas clasificadas
+ESTADOS_REUNION = ["Asistió", "No vino", "Sin marcar", "Cancelada", "Agendada (futura)"]
+
+
+def norm_estado(e):
+    t = (e or "").lower()
+    if "asisti" in t:
+        return "Asistió"
+    if "no vino" in t or "no show" in t or "no-show" in t:
+        return "No vino"
+    if "sin marcar" in t:
+        return "Sin marcar"
+    if "cancel" in t:
+        return "Cancelada"
+    if "agendada" in t or "program" in t:
+        return "Agendada (futura)"
+    return e or "sin dato"
+
+
+def extraer_reuniones(cli, D, hoy):
+    """Calendario del CRM (R1/R2): pasadas, canceladas y próximas, más las próximas 14 días con su origen. Sin nombres."""
+    vistos = {}
+    for cuales in ("pasadas", "canceladas", "proximas"):
+        r = cli.op("llamadas", {"cuales": cuales})
+        D.estado[f"llamadas_{cuales}"] = {"ok": r["ok"], "error": r.get("error"), "status": r.get("status")}
+        if not r["ok"]:
+            D.notas.append(f"Calendario de reuniones ({cuales}): {r.get('error')}")
+            continue
+        res = r["json"]["resultado"]
+        for x in res.get("llamadas", []):
+            k = (x.get("lead_id"), x.get("reunion"), x.get("fecha"), x.get("hora"))
+            vistos[k] = {"lead_id": x.get("lead_id"), "reunion": x.get("reunion"), "fecha": x.get("fecha"), "hora": x.get("hora"),
+                         "closer": x.get("closer"), "setter": x.get("setter"), "estado": norm_estado(x.get("estado")),
+                         "estado_mako": x.get("estado")}
+    D.reuniones = sorted(vistos.values(), key=lambda x: (x["fecha"] or "", x["hora"] or ""))
+    r = cli.op("reuniones_prox", {"dias": "14"})
+    D.estado["reuniones_prox"] = {"ok": r["ok"], "error": r.get("error"), "status": r.get("status")}
+    D.proximas = []
+    D.prox_por_dia = []
+    if r["ok"]:
+        res = r["json"]["resultado"]
+        D.prox_por_dia = res.get("por_dia") or []
+        for x in res.get("reuniones", []):
+            D.proximas.append({"lead_id": x.get("lead_id"), "reunion": x.get("reunion"), "fecha": x.get("fecha"),
+                               "hora_utc": x.get("hora"), "origen": x.get("origen"), "vsl_estado": x.get("vsl_estado"),
+                               "madurez": x.get("madurez"), "estado": x.get("estado")})
+
+
+def ficha_resumen(f):
+    ad = f.get("anuncio_de_origen")
+    return {"etapa_key": f.get("etapa"), "estado": f.get("estado"), "calificado": f.get("calificado"),
+            "asistio_j1": f.get("asistio_j1"), "asistio_j2": f.get("asistio_j2"), "fecha_agenda": f.get("fecha_agenda"),
+            "fecha_j1": f.get("fecha_junta_1"), "fecha_j2": f.get("fecha_junta_2"), "fecha_cierre": f.get("fecha_cierre"),
+            "monto_cierre_usd": f.get("monto_cierre_usd"), "motivo_perdida": f.get("motivo_perdida"),
+            "closer": f.get("closer"), "setter": f.get("setter"), "origen": f.get("origen"),
+            "campana_id": ad.get("campana_id") if isinstance(ad, dict) else None,
+            "campana": ad.get("campana") if isinstance(ad, dict) else None,
+            "anuncio_id": ad.get("anuncio_id") if isinstance(ad, dict) else None,
+            "anuncio": ad.get("anuncio") if isinstance(ad, dict) else None}
+
+
+def extraer_fichas(cli, D, hoy, tope=120):
+    """Ficha operativa (sin nombre, teléfono ni email) de cada lead con reunión en los últimos 35 días o próxima."""
+    desde = (hoy - timedelta(days=35)).isoformat()
+    ids = []
+    for l in D.pipeline:
+        ids.append(l["id"])
+    for x in D.reuniones:
+        if (x["fecha"] or "") >= desde and x["lead_id"] not in ids:
+            ids.append(x["lead_id"])
+    for x in D.proximas:
+        if x["lead_id"] not in ids:
+            ids.append(x["lead_id"])
+    if len(ids) > tope:
+        D.notas.append(f"Trazabilidad: se leyeron {tope} de {len(ids)} fichas de leads")
+    en_pipe = {l["id"]: l for l in D.pipeline}
+    D.fichas = {}
+    for i in ids[:tope]:
+        if i in en_pipe and "calificado" in en_pipe[i]:
+            D.fichas[i] = en_pipe[i]
+            continue
+        f = cli.op("ficha_lead", ruta_vars={"id": i})
+        if f["ok"]:
+            D.fichas[i] = ficha_resumen((f["json"].get("resultado") or {}).get("lead") or {})
+        else:
+            D.fichas[i] = {"error": f.get("error")}
+
+
+def etiqueta_etapa(D, key):
+    j = D.est_json("etapas_funnel") or {}
+    for banda in ("activo", "nutricion", "descartado"):
+        for e in j.get(banda, []):
+            if e.get("key") == key:
+                return f"{e.get('label')} [{key}]"
+    return key or "sin dato"
+
+
+def calidad_atribucion(fi):
+    """-> (tipo, calidad). No es una atribución de ventas: describe qué identificador trae el lead."""
+    if not fi or fi.get("error"):
+        return "sin dato", "sin ficha"
+    if fi.get("anuncio_id"):
+        return "anuncio de Meta (anuncio_id + campaña_id)", "Media: último contacto declarado por MaKo; sin Booking UID ni visitante"
+    o = str(fi.get("origen") or "")
+    if o.isdigit():
+        return "solo campaña de Meta (id en origen)", "Baja: no identifica anuncio"
+    if o == "calcom":
+        return "Cal.com directo", "Sin atribución: reserva sin parámetros de anuncio"
+    if o in ("landing", "carga_manual", "directo"):
+        return o, "Sin atribución a anuncio"
+    return o or "sin dato", "Sin atribución a anuncio"
+
+
+# ---------------------------------------------------------------- conciliación contra el reporte anterior
+def cargar_previo(ruta):
+    if not ruta or not Path(ruta).exists():
+        return None
+    P = {"archivo": Path(ruta).name, "metricas": {}, "ventanas": {}, "serie": {}}
+    with open(ruta, newline="", encoding="utf-8") as f:
+        for r in csv.reader(f):
+            if len(r) < 6:
+                continue
+            if r[1] == "metrica":
+                P["metricas"][(r[0], r[3])] = r[5]
+            elif r[1] == "ventana":
+                P["ventanas"].setdefault(r[0], {})[r[4]] = r[5]
+            elif r[0] == "serie" and r[1] == "serie_dia":
+                P["serie"].setdefault(r[3], {})[r[4]] = r[5]
+    return P
+
+
+def serie_dia(D):
+    """{iso: {cuenta, ci, p2p, impr, clics, agendas}} desde el Dashboard (dimensión día y desglose por campaña)."""
+    t = D.t("ult28", "meta_dia")
+    tc = D.t("ult28", "meta_dia_camp")
+    S_ = {}
+    if not t:
+        return S_
+    for f in t["filas"]:
+        S_[f["c"]] = {"cuenta": n(f["v"].get("gasto")), "impr": n(f["v"].get("impresiones")), "clics": n(f["v"].get("clics")),
+                      "agendas": n(f["v"].get("agendas")), "ci": None, "p2p": None}
+    cr = (tc or {}).get("cruce") or {}
+    claves, celdas = cr.get("claves") or [], cr.get("celdas") or []
+    if tc and claves and len(celdas) == len(tc["filas"]):
+        for f, cel in zip(tc["filas"], celdas):
+            if f["c"] not in S_:
+                continue
+            ci_ = sum((x or 0) for cl, x in zip(claves, cel) if not es_p2p(cl))
+            p2 = sum((x or 0) for cl, x in zip(claves, cel) if es_p2p(cl))
+            S_[f["c"]]["ci"], S_[f["c"]]["p2p"] = ci_, p2
+    return S_
+
+
+def dia_provisorio(S_):
+    """Último día con gasto 0 o sin impresiones: Meta probablemente no lo sincronizó."""
+    if not S_:
+        return None
+    ult = max(S_)
+    x = S_[ult]
+    if not x["cuenta"] or not x["impr"]:
+        return ult
+    return None
+
+
+def bloque_conciliacion(D, MET, hoy):
+    L = ["", "### 1.1 Conciliación del gasto contra el reporte anterior", ""]
+    S_ = serie_dia(D)
+    P = D.previo
+    prov = dia_provisorio(S_)
+    if prov:
+        L += [f"> **Dato provisional:** el día {prov} figura con gasto {fnum(S_[prov]['cuenta'], 'usd') if S_[prov]['cuenta'] is not None else 'sin dato'} "
+              "y sin impresiones. Meta puede no haberlo sincronizado todavía: MaKo lo corregirá retroactivamente. Ese día NO debe leerse como «no hubo gasto».", ""]
+    if P is None:
+        L += ["No se cargó el reporte anterior (`--previo`): no se puede conciliar el acumulado contra lo informado ayer."]
+        return L
+    filas = []
+    for clave, nom in (("gasto_ci", "Inversión CI"), ("gasto_p2p", "Gasto P2P (excluido de CI)"), ("gasto_cuenta", "Cuenta publicitaria completa (CI + P2P)")):
+        a = P["metricas"].get(("mes_actual", clave))
+        b = MET[clave].get("mes_actual", (None,))[0]
+        try:
+            a = float(a) if a not in (None, "") else None
+        except ValueError:
+            a = None
+        vp, vh = P["ventanas"].get("mes_actual", {}), D.vent.get("mes_actual")
+        filas.append([nom, f"{vp.get('desde','?')} a {vp.get('hasta','?')}", fnum(a, "usd"),
+                      f"{vh[0]} a {vh[1]}" if vh else "sin dato", fnum(b, "usd"),
+                      delta(b, a, "usd")[0]])
+    L += ["Acumulado del mes, tal como lo informó el reporte anterior y como lo informa hoy:", ""]
+    L += tabla_md(["Medida", "Reporte anterior: período", "Anterior (USD)", "Hoy: período", "Hoy (USD)", "Δ"], filas)
+    a_c, a_p, a_t = (P["metricas"].get(("mes_actual", k)) for k in ("gasto_ci", "gasto_p2p", "gasto_cuenta"))
+    try:
+        if a_c and a_p and a_t:
+            L += ["", f"**Qué se comparó:** el acumulado de la cuenta publicitaria completa del reporte anterior (USD {float(a_t):,.2f}) es CI (USD {float(a_c):,.2f}) "
+                  f"más campañas P2P (USD {float(a_p):,.2f}). Las dos cifras salen en el mismo reporte y miden cosas distintas: no es una caída, es la diferencia entre «cuenta» y «solo CI»."]
+    except ValueError:
+        pass
+    if P["serie"]:
+        filas = []
+        dias = sorted(set(P["serie"]) | set(S_))
+        tot_cambio = 0.0
+        for d_ in dias:
+            a = P["serie"].get(d_, {})
+            b = S_.get(d_, {})
+            ap, bp = a.get("cuenta"), b.get("cuenta")
+            try:
+                ap = float(ap) if ap not in (None, "") else None
+            except ValueError:
+                ap = None
+            if ap is None and bp is None:
+                continue
+            if ap is None:
+                est = "día nuevo"
+            elif bp is None:
+                est = "día que ya no figura"
+            elif abs(ap - bp) < 0.005:
+                est = "sin cambios"
+            else:
+                est = "RECALCULADO por Meta"
+            if est != "sin cambios":
+                tot_cambio += (bp or 0) - (ap or 0)
+            filas.append([d_, fnum(ap, "usd"), fnum(bp, "usd"), delta(bp, ap, "usd")[0] if ap is not None and bp is not None else "—", est])
+        L += ["", "Gasto diario de la cuenta, día por día (reporte anterior vs hoy):", ""] + tabla_md(["Día", "Anterior (USD)", "Hoy (USD)", "Δ", "Estado"], filas)
+        L += ["", f"Suma de los cambios día por día: {('+' if tot_cambio > 0 else '')}{tot_cambio:,.2f} USD. Los días «RECALCULADO» son correcciones retroactivas de Meta, no gasto nuevo."]
+    else:
+        L += ["", "El archivo anterior no trae la serie diaria (se agrega desde esta versión): la conciliación día por día empieza mañana."]
+    return L
+
+
+# ---------------------------------------------------------------- reuniones
+def bloque_reuniones(D, MET, hoy):
+    L = ["", "## 5.1 Reuniones (R1 y R2): estado de cada una", ""]
+    if not D.reuniones:
+        return L + ["sin dato: no se pudo leer el calendario del CRM."]
+    L.append("Fuente: calendario de R1/R2 del CRM (`llamadas_del_equipo`: dos meses atrás y cuatro adelante) por **fecha de reunión**. "
+             "Las categorías se separan tal como las marca MaKo: asistió, no vino, sin marcar, cancelada y agendada a futuro. "
+             "MaKo no registra eventos de reprogramación (ver más abajo).")
+    L.append("")
+    ws = [w for w in VENTANAS_TABLERO if w in D.vent]
+    for reun in ("R1", "R2"):
+        filas = []
+        for w in ws:
+            d, h = (x.isoformat() for x in D.vent[w])
+            sel = [x for x in D.reuniones if x["reunion"] == reun and d <= (x["fecha"] or "") <= h]
+            c = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
+            filas.append([ETIQ[w], f"{d} a {h}", len(sel)] + [c[e] for e in ESTADOS_REUNION])
+        L += [f"### {reun}", ""] + tabla_md(["Ventana", "Fechas", "Total"] + ESTADOS_REUNION, filas) + [""]
+    # contraste con metricas_negocio
+    filas = []
+    for w in ("ayer", "ult7", "ult7_previos", "ult28", "ult28_previos", "mes_actual"):
+        if w not in D.vent:
+            continue
+        d, h = (x.isoformat() for x in D.vent[w])
+        sel = [x for x in D.reuniones if x["reunion"] == "R1" and d <= (x["fecha"] or "") <= h]
+        cal = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
+        prog = rep(D, w, "t", "j1_programadas")
+        fut = cal["Agendada (futura)"]
+        reales = [("programadas", len(sel) - cal["Cancelada"], prog), ("realizadas", cal["Asistió"], rep(D, w, "t", "j1_realizadas")),
+                  ("no-show", cal["No vino"], rep(D, w, "t", "j1_noshow")), ("sin marcar", cal["Sin marcar"], rep(D, w, "t", "j1_sin_marcar"))]
+        for nom, a, b in reales:
+            filas.append([ETIQ[w], nom, a, fnum(b), "coincide" if b is not None and a == b else ("DIFIERE" if b is not None else "sin dato")])
+    L += ["### Contraste: calendario vs `metricas_negocio` (R1)", ""] + tabla_md(["Ventana", "Concepto", "Calendario", "metricas_negocio", "Estado"], filas)
+    # detalle 7 días
+    d7, h7 = (x.isoformat() for x in D.vent["ult7"])
+    sel = [x for x in D.reuniones if d7 <= (x["fecha"] or "") <= h7]
+    L += ["", f"### Detalle de las reuniones de los últimos 7 días ({d7} a {h7})", ""]
+    filas = []
+    for x in sel:
+        fi = D.fichas.get(x["lead_id"], {})
+        filas.append([x["lead_id"], x["reunion"], x["fecha"], x["hora"] or "sin dato", x["estado"], fi.get("closer") or x["closer"] or "sin responsable",
+                      etiqueta_etapa(D, fi.get("etapa_key")) if fi.get("etapa_key") else "sin dato",
+                      {True: "sí", False: "no", None: "sin dato"}.get(fi.get("calificado"), "sin dato"), fi.get("origen") or "sin dato"])
+    L += tabla_md(["Lead", "Reunión", "Fecha", "Hora", "Estado", "Responsable", "Etapa actual del lead", "Calificado", "Origen"], filas)
+    cnt = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
+    L += ["", "Resumen: " + ", ".join(f"{e}: {c}" for e, c in cnt.items()) + f" (total {len(sel)}).",
+          "Leer así: «Sin marcar» = la reunión ya pasó y nadie cargó si el prospecto asistió; no se puede afirmar que no vino. "
+          "«No vino» solo cuando alguien lo marcó."]
+    # reprogramaciones
+    rep_ids = [l for l in D.pipeline if l.get("etapa") == "Reprogramar"]
+    L += ["", f"### Reprogramaciones y cancelaciones", "",
+          f"- **Canceladas** según el calendario del CRM: {len([x for x in D.reuniones if x['estado'] == 'Cancelada'])} (la consulta de canceladas devolvió "
+          f"{'0 registros' if D.estado.get('llamadas_canceladas', {}).get('ok') else 'error'}). Cero registrado no prueba que no hubo cancelaciones en Cal.com: MaKo solo ve lo que Cal.com le informa.",
+          f"- **Reprogramaciones**: MaKo no guarda un evento de reprogramación; al reagendar se pisa la fecha. Como indicio se muestran los leads hoy en la etapa «Reprogramar»: "
+          f"{len(rep_ids)} {[l['id'] for l in rep_ids][:20]} (es una **inferencia por etapa**, no un conteo de eventos)."]
+    # próximas
+    L += ["", "### Próximas reuniones (14 días)", ""]
+    if D.prox_por_dia:
+        L += ["Por día: " + "; ".join(f"{x['fecha']}: {x['reuniones']}" for x in D.prox_por_dia if x.get('reuniones')) + (" (resto de los días: 0 en el CRM)." if any(not x.get('reuniones') for x in D.prox_por_dia) else "."), ""]
+    filas = []
+    for x in D.proximas:
+        fi = D.fichas.get(x["lead_id"], {})
+        tipo, cal_ = calidad_atribucion(fi)
+        filas.append([x["lead_id"], x["reunion"], x["fecha"], x["hora_utc"] or "sin dato", x["estado"], x["madurez"] or "sin dato",
+                      x["vsl_estado"] or "sin dato", x["origen"] or "sin dato", fi.get("anuncio_id") or "sin anuncio", fi.get("closer") or "sin responsable"])
+    L += tabla_md(["Lead", "Reunión", "Fecha", "Hora (UTC)", "Estado", "Madurez", "Vio el VSL", "Origen", "Anuncio (id)", "Responsable"], filas) if filas else ["Sin reuniones próximas en el CRM."]
+    return L
+
+
+# ---------------------------------------------------------------- trazabilidad
+def bloque_trazabilidad(D, MET, hoy):
+    L = ["", "## 6.1 Trazabilidad por lead", ""]
+    L.append("Cadena: anuncio → visitante → prospecto → reserva → asistencia → calificación → oferta → aceptación → cobro. "
+             "Cada fila trae los identificadores que MaKo expone. **Eslabones que MaKo no entrega** quedan «sin dato»: "
+             "visitante (las visitas son anónimas y no se vinculan al lead), Booking UID de Cal.com, oferta y aceptación explícitas. "
+             "La atribución al anuncio es la que MaKo registra en el lead (`anuncio_de_origen`); no se atribuyen ventas ni cobros por inferencia.")
+    L.append("")
+    filas, cnt = [], {}
+    for i, fi in sorted(D.fichas.items(), key=lambda kv: kv[1].get("fecha_j1") or "", reverse=True):
+        if fi.get("error"):
+            continue
+        tipo, cal_ = calidad_atribucion(fi)
+        cnt[tipo] = cnt.get(tipo, 0) + 1
+        asis = {True: "asistió", False: "no vino", None: "sin marcar / sin reunión"}.get(fi.get("asistio_j1"))
+        acept = "sin dato"
+        if fi.get("estado") == "ganado":
+            acept = "estado ganado" + ("" if fi.get("monto_cierre_usd") else " (sin monto)")
+        filas.append([i, fi.get("anuncio_id") or "sin dato", fi.get("campana_id") or (fi.get("origen") if str(fi.get("origen") or "").isdigit() else "sin dato"),
+                      "sin dato", fi.get("fecha_agenda") or "sin dato", "sin dato", fi.get("fecha_j1") or "sin dato", asis,
+                      {True: "sí", False: "no", None: "pendiente"}.get(fi.get("calificado")), "sin dato", acept,
+                      fnum(n(fi.get("monto_cierre_usd")), "usd") if fi.get("monto_cierre_usd") else "sin dato", tipo])
+    L += tabla_md(["Lead", "Anuncio (id)", "Campaña (id)", "Visitante", "Agenda (fecha)", "Booking UID", "R1 (fecha)", "Asistencia", "Calificado",
+                   "Oferta", "Aceptación", "Cobrado USD", "Tipo de atribución"], filas)
+    L += ["", "Resumen de la calidad de atribución: " + "; ".join(f"{k}: {v}" for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])) + ".",
+          "Escala: **Media** = MaKo guarda anuncio y campaña del lead (último contacto declarado, sin Booking UID); **Baja** = solo campaña; "
+          "**Sin atribución** = Cal.com directo, landing sin identificador, carga manual o directo."]
+    return L
+
+
+# ---------------------------------------------------------------- próximos vencimientos y clientes que requieren atención
+def bloque_vencimientos(D):
+    L = ["", "### Próximos vencimientos y cobros", ""]
+    t = D.est_t("cobranza_cliente")
+    filas = []
+    for f in (t["filas"] if t else []):
+        v_ = f["v"]
+        if (n(v_.get("pendiente")) or 0) > 0 or (n(v_.get("proxima_monto")) or 0) > 0:
+            dias = n(v_.get("dias"))
+            filas.append([f["k"], fnum(n(v_.get("vendido")), "usd"), fnum(n(v_.get("cobrado_total")), "usd"), fnum(n(v_.get("pendiente")), "usd"),
+                          fnum(n(v_.get("proxima_monto")), "usd"), fnum(dias), "vencido" if dias is not None and dias < 0 else "por vencer"])
+    L += tabla_md(["Cliente", "Vendido", "Cobrado total", "Pendiente", "Próxima cuota", "Días al vencimiento", "Estado"], filas) if filas else ["Sin vencimientos registrados en MaKo."]
+    cp = D.est_json("cobros_pendientes") or {}
+    L += ["", f"Pasarelas: {cp.get('nota') or 'sin dato'} Los cobros en efectivo, transferencia o fuera de Stripe/Mercado Pago no pasan por MaKo: **pendiente de Eva**."]
+    return L
+
+
+# ---------------------------------------------------------------- alertas clasificadas por evidencia
+EVID = {
+    "A": "A · Hecho registrado en MaKo (conteo o dato directo, base suficiente)",
+    "B": "B · Tendencia sobre 28 días con base suficiente (una fuente, recalculada)",
+    "C": "C · Ventana corta o base chica: solo observación",
+    "D": "D · Inconsistencia entre fuentes o dato provisional",
+}
+
+
+def lista_alertas(D, MET, hoy, correcciones):
+    A_ = []
+    S_ = serie_dia(D)
+    prov = dia_provisorio(S_)
+    if prov:
+        A_.append(["Calidad de datos", f"El día {prov} de Meta figura sin gasto ni impresiones: dato provisional", EVID["D"], "Dashboard meta por día",
+                   "Releer mañana; ver si el día aparece como «RECALCULADO» en la conciliación del bloque 1.1"])
+    for it in (getattr(D, "validacion", {}) or {}).get("cons", []):
+        if it[2] in ("REVISAR", "NO CONCILIADO", "ALERTA"):
+            A_.append(["Inconsistencia", it[0][:230], EVID["D"], "bloque 1", it[1][:160]])
+    if correcciones and correcciones.get("estado") == "ok" and correcciones["dif"]:
+        for r in correcciones["dif"][:10]:
+            A_.append(["Corrección retroactiva", f"{r[0]}: el reporte anterior decía {r[1]} y hoy MaKo devuelve {r[2]} para {r[3]}", EVID["D"], "comparación con el reporte anterior", "Confirmar si MaKo reprocesó el día"])
+    # cambios (reutiliza el ranking del bloque 9)
+    for fila in getattr(D, "top5", []):
+        A_.append(["Cambio", f"{fila[0]} ({fila[1]}): {fila[3]} → {fila[2]} ({fila[4]})", EVID["B"] if fila[1] == "28 días" else EVID["C"], "MaKo, recalculado",
+                   "Mirar si se sostiene en los próximos reportes; no decide presupuesto por sí solo"])
+    fl = banderas_pipeline(D, hoy)
+    sm = rep(D, "ult28", "t", "j1_sin_marcar")
+    if sm:
+        A_.append(["Reuniones", f"{fnum(sm)} R1 de los últimos 28 días sin asistencia marcada", EVID["A"], "metricas_negocio y calendario CRM",
+                   "Marcar asistencia en el CRM (responsable del equipo comercial)"])
+    if fl["r1_vencida"]:
+        A_.append(["Oportunidades", f"{len(fl['r1_vencida'])} leads abiertos con R1 pasada sin asistencia marcada: {fl['r1_vencida'][:12]}", EVID["A"], "ficha de lead", "Marcar asistencia"])
+    if fl["sin_resp"]:
+        A_.append(["Oportunidades", f"{len(fl['sin_resp'])} leads abiertos sin responsable: {fl['sin_resp'][:12]}", EVID["A"], "listado de leads", "Asignar closer/setter"])
+    if fl["ganados"]:
+        A_.append(["Oportunidades", f"{len(fl['ganados'])} leads en estado interno «ganado» (etapa «Calificado») sin monto de cierre; {n_etapa(D, 'Cerrados')} en etapa «Cerrados»",
+                   EVID["D"], "listado de leads, etapas del funnel", "JuanFran/Joan: confirmar cuál etapa es la venta cerrada"])
+    prox = [x for x in D.proximas if x.get("estado") == "abierto"]
+    if prox:
+        A_.append(["Reuniones próximas", f"{len(prox)} reuniones en los próximos 14 días: {[x['lead_id'] for x in prox][:8]}", EVID["A"], "reuniones_proximas", "Informativo"])
+    # cobros y clientes
+    t = D.est_t("cobranza_cliente")
+    for f in (t["filas"] if t else []):
+        if (n(f["v"].get("pendiente")) or 0) > 0:
+            dias = n(f["v"].get("dias"))
+            A_.append(["Cobros", f"{f['k']}: pendiente USD {fnum(n(f['v'].get('pendiente')), 'usd')}" + (f", {abs(int(dias))} días vencido" if dias is not None and dias < 0 else ""),
+                       EVID["A"], "cobranza", "Eva: confirmar si ya se cobró fuera de MaKo"])
+    tc = D.est_t("cartera_contacto")
+    if tc:
+        viejos = sum((n(f["v"].get("clientes")) or 0) for f in tc["filas"] if f["k"] in ("Más de 30 días", "Nunca"))
+        if viejos:
+            A_.append(["Clientes", f"{fnum(viejos)} clientes activos sin contacto registrado hace más de 30 días o nunca", EVID["A"], "cartera",
+                       "Responsable de entrega: registrar contactos o confirmar que se hacen fuera de MaKo"])
+    ag = D.est_t("agencia_cliente")
+    if ag:
+        sin_cal = [f["k"] for f in ag["filas"] if n(f["v"].get("clientes")) and not n(f["v"].get("calificados"))]
+        if sin_cal:
+            A_.append(["Clientes", f"{len(sin_cal)} clientes activos sin leads calificados en el período de la cartera", EVID["C"], "cartera_agencia", "Revisar con entrega; puede ser definición de «calificado»"])
+    pg = p2p_gasto(D, "ult28")
+    if pg:
+        A_.append(["Separación de negocios", f"USD {fnum(pg, 'usd')} de campañas P2P en la misma cuenta publicitaria (excluidos de CI)", EVID["A"], "Dashboard meta por campaña", "Mantener excluidos; avisar si cambia el nombre de las campañas"])
+    return A_
+
+
+def bloque_alertas_clasificadas(D, MET, hoy, correcciones):
+    L = ["", "### Alertas clasificadas por evidencia", "",
+         "Ninguna alerta recomienda cambiar presupuestos, campañas ni procesos: con una semana o un día de datos solo se describe lo observado.", ""]
+    for k, v_ in EVID.items():
+        L.append(f"- **{v_}**")
+    L.append("")
+    A_ = lista_alertas(D, MET, hoy, correcciones)
+    D.alertas = A_
+    L += tabla_md(["Área", "Alerta", "Evidencia", "Fuente", "Qué verificar"], A_)
+    return L
+
+
+# ---------------------------------------------------------------- faltantes ampliados
+GAPS6 = [
+    ("Checklist de métricas del analista de crecimiento", "—", "El archivo adjunto no llegó a esta sesión", "No recibido (no es una limitación de MaKo)", "JuanFran",
+     "Reenviar el checklist en el chat; se cruza fila por fila contra MaKo y se agrega al reporte"),
+    ("Egresos, comisiones, equipo, software, edición, devoluciones, margen y beneficio neto, CAC completo, ARS/tipo de cambio, movimientos entre socios",
+     "Dashboard revenue/pagos/cobranza/suscripciones, ingresos, cobros", "MaKo solo conoce ingresos registrados y el gasto de Meta", "MaKo no lo registra", "Eva",
+     "Eva comparte una planilla diaria o semanal de egresos y cobros reales; se agrega como fuente y se calcula margen y CAC completo"),
+    ("Ventas reales fuera del CRM, renovaciones, mantenimiento, upsells", "Dashboard revenue/pagos/suscripciones, listado de leads", "Los cierres reales no están cargados como cobros ni como monto de cierre",
+     "MaKo no lo registra (hoy)", "Eva / JuanFran", "Cargar monto de cierre y cobros en MaKo, o compartir el registro real de ventas"),
+    ("Outbound, referidos y orgánico (contactos, respuestas, agendas, cierres, costos)", "Dashboard leads por origen (solo Landing y Cal.com). WhatsApp NO se consultó por regla", "Esos canales viven en WhatsApp y herramientas externas",
+     "Fuera del alcance acordado", "Joan", "Joan define el registro diario (planilla o campo de origen en el CRM) y se agrega al reporte"),
+    ("Orgánico de Instagram", "Integraciones (Instagram conectada vía Zernio)", "`ver_rendimiento_redes` consulta Instagram en vivo con costo externo y no está en la lista cerrada del extractor",
+     "Limitación de acceso (decisión pendiente)", "JuanFran decide", "Autorizar esa lectura y se agrega a la lista cerrada"),
+    ("Booking UID de Cal.com y vínculo reserva ↔ anuncio", "Ficha de lead, listado de leads, calendario CRM, eventos de agenda", "Ninguna lectura expone el identificador de la reserva; los eventos AGENDA de Meta no traen UID",
+     "MaKo no lo expone", "Joan / MaKo", "Pedir a MaKo exponer `booking_uid` en la ficha del lead, o exportar las reservas de Cal.com a Drive"),
+    ("Visitante (identificador) ligado a cada lead", "Dashboard visitas/clics/scroll/vsl", "Las visitas son agregadas y anónimas; no hay un id de visitante en el lead", "MaKo no lo expone", "MaKo",
+     "Pedir a MaKo guardar el id de visitante (cookie del snippet) en el lead al enviar el formulario"),
+    ("Reprogramaciones (eventos) y cancelaciones completas", "Calendario CRM pasadas/canceladas/próximas, crm_cambios", "MaKo pisa la fecha de reunión al reagendar y `crm_cambios` no incluye cambios de fecha de reunión; las canceladas devolvieron 0",
+     "MaKo no lo registra", "MaKo / Joan", "Registrar cancelaciones y reagendas desde Cal.com (webhook o export) en MaKo o en una planilla"),
+    ("Oferta presentada, aceptación, objeciones, próximo paso estructurado, segmento (agentes/dueños/brokers/proyectos)", "Ficha de lead, hitos del lead, listado de leads", "No existen como campos del CRM",
+     "MaKo no lo registra", "Closers / Joan", "Crear campos o etapas en el CRM y cargarlos tras cada llamada"),
+    ("Valor potencial por oportunidad", "Ficha de lead, listado de leads, `crm_cambios`", "`crm_cambios` muestra que existe «Ingreso estimado», pero la ficha y el listado no lo devuelven", "Limitación de acceso de la API",
+     "MaKo", "Pedir a MaKo exponer `ingreso_estimado` en la ficha del lead"),
+    ("Alcance único por campaña", "Dashboard meta/audiencia, rendimiento de anuncios", "MaKo no guarda alcance único; por anuncio se estima con impresiones ÷ frecuencia", "MaKo no lo registra", "MaKo",
+     "Pedir a MaKo guardar alcance diario por campaña o leerlo de la API de Meta"),
+    ("Nombres reales de vendedores y clientes", "Dashboard leads por closer, cartera, cartera_agencia", "Por HTTP la API anonimiza personas («Closer 1», «Cliente N»)", "Limitación de acceso (decisión de MaKo)", "JuanFran",
+     "Pasar el mapa de nombres para traducirlo en el reporte, o pedir a MaKo un token con nombres"),
+    ("Entrega: tiempo pago→activación, campañas activas/pausadas por cliente, tasaciones, captaciones y ventas del cliente, renovaciones", "Dashboard cartera, entrega, cartera_agencia",
+     "La cartera solo trae estado, contactos, consultas y calificados", "MaKo no lo registra", "Responsable de entrega", "Definir un registro por cliente (planilla o campos en MaKo)"),
+    ("Si la cartera de 9 clientes incluye clientes de P2P", "cartera, cartera_agencia", "Los nombres vienen anonimizados", "Limitación de acceso", "Joan", "Confirmar qué clientes son de cada negocio"),
+    ("Cuál etapa representa la venta cerrada («Calificado» o «Cerrados»)", "etapas del funnel, listado de leads, metricas_negocio", "MaKo cuenta como cierre la clave interna `ganado`, que en este CRM se llama «Calificado»", "Definición de negocio pendiente",
+     "JuanFran / Joan", "Confirmar la definición y, si corresponde, renombrar o reasignar etapas en el CRM (lo hace el equipo, no este reporte)"),
 ]
 
 
 def bloque_faltantes(D):
-    L = ["", "## G. Datos faltantes y estado de las fuentes", ""]
-    L += tabla_md(["Dato", "Motivo", "Quién lo puede aportar"], [list(g) for g in GAPS])
+    L = ["", "## G. Datos pendientes de incorporar", ""]
+    L += tabla_md(["Qué falta", "Fuentes consultadas", "Por qué no se pudo obtener", "¿MaKo no lo registra o es limitación de acceso?", "Quién puede aportarlo", "Cómo incorporarlo de forma permanente"],
+                  [list(g) for g in GAPS6])
     todas, mal = estado_fuentes(D)
-    L += ["", f"Consultas realizadas: {len(todas)}; con error: {len(mal)}."]
+    L += ["", "### Estado de las fuentes", "", f"Consultas realizadas: {len(todas)}; con error: {len(mal)}."]
     if mal:
         L += tabla_md(["Ventana", "Consulta", "Error"], [[w, k, (r or {}).get("error")] for w, k, r in mal[:30]])
     fechas = sorted({r.get("fecha_respuesta") for _, _, r in todas if isinstance(r, dict) and r.get("fecha_respuesta")})
@@ -1338,6 +1791,32 @@ def bloque_faltantes(D):
     if dh:
         L += [f"Datos disponibles hasta: {dh[-1]} (Meta llega con un día de atraso)."]
     return L
+
+
+def bloque_indice():
+    return ["", "## Estructura del reporte", "",
+            "| Entregable | Dónde está |", "|---|---|",
+            "| A. Resumen ejecutivo | Sección A |",
+            "| B. Reporte por departamento | Marketing: 3 y 4 · Comercial: 5, 5.1 y 6, 6.1 · Finanzas: 7 · Entrega y clientes: 8 · Calidad de datos: 1 y 1.1 |",
+            "| C. Comparaciones temporales | Sección 2 (y por anuncio en 3) |",
+            "| D. Desglose individual | Anuncios (3), reuniones (5.1), oportunidades (6), trazabilidad (6.1), clientes y vencimientos (7 y 8) |",
+            "| E. Alertas e inconsistencias | Sección 9 y 1 |",
+            "| F. Datos pendientes | Sección G |",
+            "| G. Datos numéricos | `datos.csv`, `kpi.csv` y `datos.json` |"]
+
+
+# ---------------------------------------------------------------- JSON
+def exportar_json(D, MET, hoy, ahora, S_):
+    dumpm = {k: {w: {"valor": v_[0], "numerador": v_[1], "denominador": v_[2]} for w, v_ in d.items()} for k, d in MET.items()}
+    return {
+        "version": VERSION, "generado": ahora.isoformat(), "hoy": hoy.isoformat(), "zona": "America/Argentina/Buenos_Aires",
+        "ventanas": {k: [str(x) for x in v_] for k, v_ in D.vent.items()},
+        "metricas": dumpm, "serie_diaria_meta": S_,
+        "reuniones": D.reuniones, "proximas_reuniones": D.proximas,
+        "oportunidades": D.pipeline, "fichas": {str(k): v_ for k, v_ in D.fichas.items()},
+        "alertas": [{"area": a[0], "alerta": a[1], "evidencia": a[2], "fuente": a[3], "verificar": a[4]} for a in getattr(D, "alertas", [])],
+        "faltantes": [dict(zip(("dato", "fuentes", "motivo", "tipo", "quien", "como"), g)) for g in GAPS6],
+    }
 
 
 # ----------------------------------------------------------------------------- CSV y correcciones
@@ -1362,6 +1841,11 @@ def filas_csv(D, MET):
             for f in t["filas"]:
                 for c, vv in f["v"].items():
                     rows.append(["estado", sid, "fila", f["k"], c, "" if vv is None else vv, "", ""])
+    for iso, x in sorted(serie_dia(D).items()):
+        for kk, vv in x.items():
+            rows.append(["serie", "serie_dia", "fila", iso, kk, "" if vv is None else vv, "", ""])
+    for x in D.reuniones:
+        rows.append(["estado", "reunion", "fila", f"{x['lead_id']}|{x['reunion']}|{x['fecha']}", "estado", x["estado"], "", ""])
     for l in D.pipeline:
         rows.append(["estado", "pipeline", "lead", l["id"], "etapa", l.get("etapa"), "", ""])
     return rows
@@ -1407,18 +1891,25 @@ def correcciones_vs_previo(ruta_previo, rows_hoy):
 
 
 # ----------------------------------------------------------------------------- principal
-VERSION = "2.0"
+VERSION = "3.0"
 
 
 def construir(D, MET, hoy, ahora, correcciones):
     L = bloque_cabecera(D, hoy, ahora, VERSION)
+    prov = dia_provisorio(serie_dia(D))
+    if prov:
+        L += ["", f"> **Dato provisional de Meta:** el día {prov} figura sin gasto ni impresiones. Todo lo que lo incluya (ayer, 7 días, mes) está incompleto hasta que Meta lo sincronice."]
+    L += bloque_indice()
     L += bloque_resumen(D, MET)
     L += bloque_validacion(D, MET, hoy)
+    L += bloque_conciliacion(D, MET, hoy)
     L += bloque_tablero(D, MET)
     L += bloque_publicidad(D, MET)
     L += bloque_landing(D, MET)
     L += bloque_funnel(D, MET)
+    L += bloque_reuniones(D, MET, hoy)
     L += bloque_pipeline(D, hoy)
+    L += bloque_trazabilidad(D, MET, hoy)
     L += bloque_economia(D, MET)
     L += bloque_clientes(D)
     L += bloque_alertas(D, MET, hoy, correcciones)
@@ -1436,9 +1927,9 @@ def main():
     hoy = date.fromisoformat(a.fecha) if a.fecha else ahora.date()
     vent = ventanas(hoy)
     D = Datos(vent)
-    n_det = sum(1 for w in vent for k, s in SPECS.items() if not (w == "ayer_previo" and s["nivel"] != "kpi" and k != "meta_campana"))
+    n_det = sum(1 for w in vent for k, s in SPECS.items() if not (w == "ayer_previo" and s["nivel"] != "kpi" and k != "meta_campana") and not (s["nivel"] == "solo28" and w != "ult28"))
     n_ops = sum(len(CON_RANGO) if w != "ayer_previo" else 1 for w in vent)
-    total = n_det + n_ops + len(ESTADO) + len(ESTADO_DASH) + 2 + 2 * MAX_LEADS_DETALLE
+    total = n_det + n_ops + len(ESTADO) + len(ESTADO_DASH) + 6 + 2 * MAX_LEADS_DETALLE + 60
     if a.solo_plan:
         for k, (d, h) in vent.items():
             print(f"{k:28s} {d} -> {h}")
@@ -1446,6 +1937,7 @@ def main():
         return 0
     out = AQUI / "salidas" / hoy.isoformat()
     out.mkdir(parents=True, exist_ok=True)
+    D.previo = cargar_previo(a.previo)
     cli = Cliente()
     try:
         extraer(cli, D, hoy)
@@ -1464,7 +1956,8 @@ def main():
     with open(out / "kpi.csv", "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f)
         wr.writerow(["ventana", "fuente", "tipo", "clave", "metrica", "valor", "numerador", "denominador"])
-        wr.writerows(r for r in rows if r[1] in ("metrica", "ventana"))
+        wr.writerows(r for r in rows if r[1] in ("metrica", "ventana", "serie_dia"))
+    (out / "datos.json").write_text(json.dumps(exportar_json(D, MET, hoy, ahora, serie_dia(D)), ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     raw = {"extraido": ahora.isoformat(), "version": VERSION, "ventanas": {k: [str(x) for x in v_] for k, v_ in vent.items()},
            "tablas": {w: {k: r for k, r in ops.items() if isinstance(r, dict) and "cols" in r} for w, ops in D.w.items()},
            "estado": {k: r for k, r in D.estado.items() if isinstance(r, dict) and "cols" in r}, "pipeline": D.pipeline,

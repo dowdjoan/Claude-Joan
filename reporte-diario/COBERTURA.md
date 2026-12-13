@@ -10,6 +10,8 @@ Verificado con datos reales (corrida 2026-12-12). Solo lecturas con costo `grati
 | 2 Comparación temporal | Dashboard + `metricas_negocio` en 7 ventanas | Ayer, 7, 7 previos, 28, 28 previos, mes actual, mismo período del mes anterior |
 | 3 Publicidad | Dashboard `meta` (campaña/conjunto/anuncio), `guiones`, `leads` por anuncio, `ver_rendimiento_anuncios` | Alcance por anuncio = impresiones ÷ frecuencia (estimado). Sin Booking UID no hay vínculo anuncio → reserva |
 | 4 Landing y VSL | Dashboard `visitas`, `vsl`, `retencion_vsl`, `clics`, `scroll`, `formularios` | Sin sesiones, duración de VSL, tiempo promedio de reproducción, formularios iniciados ni visitas por dispositivo |
+| 5.1 Reuniones | `llamadas_del_equipo` (pasadas, canceladas, próximas) y `reuniones_proximas` | Estados asistió / no vino / sin marcar / cancelada / futura. Sin eventos de reprogramación |
+| 6.1 Trazabilidad | `ficha_lead` (`anuncio_de_origen`: anuncio_id y campaña_id) | Sin visitante ni Booking UID |
 | 5 Funnel | `metricas_negocio` (por fecha de reunión) y Dashboard `leads` (por fecha de alta) | Sin cancelaciones, reprogramaciones, ofertas ni aceptaciones |
 | 6 Pipeline | `listar_leads`, `ficha_lead`, `hitos_lead` | Solo IDs. Sin objeción, oferta ni valor potencial como campos |
 | 7 Economía | Dashboard `revenue`, `pagos`, `cobranza`, `suscripciones`; `ingresos` | Es lo **registrado** en MaKo. Cero registrado ≠ cero ventas reales |

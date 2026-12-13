@@ -1,8 +1,8 @@
 # Reporte diario — Código Inmobiliario
 
-Extractor de **solo lectura** para la API de MaKo. Genera un reporte Markdown con estructura fija (cabecera, A, bloques 1 a 9 y G) y un CSV largo con todos los números.
+Extractor de **solo lectura** para la API de MaKo. Genera un reporte Markdown con estructura fija (cabecera, índice, A, bloques 1 a 9 y G), un CSV largo, un CSV chico de KPI para comparar días y un JSON con identificadores.
 
-## Estado (v2.0)
+## Estado (v3.0)
 
 - Probado contra datos reales de MaKo (corrida del 2026-12-12, ~370 llamadas, ~4 minutos).
 - Fuente principal: el Dashboard de MaKo (`/api/v1/metricas/dashboard/datos`) más las lecturas fijas `metricas_negocio`, `resumen_marketing`, `ingresos`, etc.
@@ -20,8 +20,15 @@ python3 -I reporte-diario/mako_extract.py --previo datos-AAAA-MM-DD.csv     # ad
 - Solo `GET`, sobre una lista cerrada (`OPS` y `SPECS`). Cualquier otra operación lanza error antes de enviar nada. WhatsApp y conversaciones están bloqueados.
 - Envía siempre `User-Agent` y `X-MaKo-Api-Version`. Respeta el límite de 120 pedidos por minuto y el `retry-after`.
 - Token: en las sesiones de Claude lo inyecta el proxy de red; fuera de ellas, variable `MAKO_TOKEN`. Nunca se escribe en disco.
-- Salidas en `salidas/AAAA-MM-DD/` (`reporte.md`, `datos.csv`, `raw.json`). Esa carpeta está en `.gitignore`. `raw.json` incluye datos de leads: **no se sube ni a Drive ni al repositorio**.
+- Salidas en `salidas/AAAA-MM-DD/` (`reporte.md`, `datos.csv`, `kpi.csv`, `datos.json`, `raw.json`). `kpi.csv` trae las métricas y la serie diaria de gasto: es el archivo que se pasa a `--previo` al día siguiente. Esa carpeta está en `.gitignore`. `raw.json` incluye datos de leads: **no se sube ni a Drive ni al repositorio**.
 - El pipeline guarda solo IDs y campos operativos; nunca nombres, teléfonos ni emails.
 - Este repositorio es público: no se commitean números del negocio.
 
 Ver `COBERTURA.md` para qué cubre cada bloque y qué datos faltan.
+
+## Novedades de la v3
+
+- Conciliación día por día del gasto contra el reporte anterior (detecta días que Meta recalcula y el día provisional sin sincronizar).
+- Reuniones R1/R2 del calendario del CRM separadas en asistió, no vino, sin marcar, cancelada y futura, contrastadas con `metricas_negocio`.
+- Trazabilidad por lead (anuncio, campaña, reunión, asistencia, calificación, aceptación) con calidad de atribución.
+- Alertas clasificadas por nivel de evidencia y tabla de datos pendientes con fuentes consultadas, motivo, responsable y cómo incorporarlos.
