@@ -1,30 +1,39 @@
-# Estado de la V4 (sin cifras del negocio)
+# Estado de la V4-a2 (sin cifras del negocio)
 
-Criterio: no se declara terminada. Este archivo separa lo que pasa, lo que falla y lo que depende de terceros.
+Criterio: **no se declara definitiva** hasta que los controles pasen en una corrida real y las personas responsables confirmen lo que falta. Este archivo separa lo que pasa, lo que falla y lo que depende de terceros.
+
+## Cambios de V4-a2 sobre V4-a1
+- **Capa de datos única** (`mako_norm.py`): leads, atribución, guiones, reuniones, cobros y consultas se calculan una vez; secciones, CSV y JSON solo leen esa capa.
+- **Conciliaciones explícitas** (sección 1.4): cada identidad muestra sus partes y su residuo. Si una no cierra, la métrica afectada queda **rechazada** en esa ventana.
+- **Control del reporte renderizado** (`mako_control.py`, sección I): misma métrica con dos valores, frases que ya no valen (cierres/CAC/ROAS reales, desconocido asumido CI) y encabezados duplicados.
+- **Definición comercial:** la clave interna `ganado` («Calificado») ya no se presenta como cierre; no se calculan close rate, CAC ni ROAS reales hasta contar con cobros reales (Eva). Se separa descalificación comercial de pérdida de calificados.
+- **Fecha de alta en hora Argentina** (la lista de MaKo da el día UTC sin hora): el lead de borde se identifica por ID.
+- **Cobertura temporal de reuniones** por ventana y contraste en el rango común del calendario; R2 documentada.
+- **Cobros:** un solo modelo (flujo por vencimiento de la ventana vs saldo al corte); la referencia de MaKo sin tope se rotula aparte.
+- **VSL permanente** (4.0): play propio ÷ visitantes elegibles, autoplay separado, retención por minuto absoluto y sobre quienes dieron play, cobertura de medición, ID de video, primer día observado; el play rate global queda como indicador técnico secundario. Píxel instalado vs vigente documentado (4.3), sin tocar configuraciones.
+- **Trazabilidad por lead unificada** (6.2 + `trazabilidad-*.csv`): visitante, UTM primera/última, declarado, coincidencia (sin asumir error), VSL, reserva, asistencia, calificación, y límite de 60 eventos por lead.
+- **Matriz de pendientes** (sección H + `pendientes-*.csv`): resuelto · parcial · bloqueado por acceso · pendiente de datos externos.
+- **Plantillas para Eva y Joan** con ejemplos ficticios y guía (`plantillas/*/LEEME.md`).
 
 ## Pasa (verificado)
-- 40 pruebas automáticas locales (`docs/05_pruebas.md`).
-- Corridas en vivo de solo lectura: salida 0; cobertura de consultas 88/90 completas (las 2 restantes: «ID ambiguo», ver abajo).
+- Pruebas automáticas locales (`docs/05_pruebas.md`), todas OK.
+- Corrida en vivo de solo lectura: salida 0; todas las conciliaciones entre secciones cierran; control del reporte renderizado OK; 15 archivos diarios + manifest sin problemas.
 - Clasificación CI/P2P por ID en todos los bloques; lo desconocido no se asigna a CI.
-- Partición de consultas truncadas (>50 filas) con verificación de suma contra totales de campaña y de cuenta.
-- Ratios recalculados desde numerador/denominador; verificación de reproducibilidad (0 irreproducibles).
-- 12 archivos diarios + manifest generados y verificados (`problemas_de_salidas` vacío).
-- Regresión contra V3 (corte 13/12): coincide.
 
 ## Falla / parcial
-- Estado de extracción «parcial»: 2 consultas con anuncios de **mismo nombre** en una campaña (el Dashboard agrupa por nombre y no expone otro identificador): recuento esperado ≠ filas únicas.
-- Presupuesto, estado, puja, evento de optimización, historial de cambios y clasificación creativa por anuncio: **no disponibles** (requieren operaciones `externo`, excluidas hasta que JuanFran las autorice).
-- Pre-llamada, tiempo reserva→reunión, tiempo al primer contacto, seguimiento de hitos: solo cobertura parcial.
-- Reconciliación 9 clientes de cartera vs 12 registros de entrega: pendiente.
-- Cohortes: calculadas por fecha de alta; por reunión/aceptación/pago no hay fechas registradas.
+- Estado de extracción «parcial» por 2 consultas con anuncios de **mismo nombre** en una campaña (el Dashboard agrupa por nombre y no expone otro identificador).
+- Estado de publicación, presupuestos, segmentación, eventos del píxel: **bloqueados por acceso** (operaciones `externo`; no se llamaron).
+- Historial de cambios, ubicaciones, alcance único real, Booking UID, Event ID, pre-call, IDs estables de cliente/closer: ver la matriz de pendientes.
+- Cohortes: por fecha de alta; por reunión/aceptación/pago no hay fechas registradas.
 
 ## Definiciones confirmadas por JuanFran (13/12)
 - Solo se analizan campañas de Código Inmobiliario; las campañas sin ID confirmado como CI quedan «desconocido» y fuera de los ratios de CI.
-- **Venta cerrada** = al menos un pago registrado (suele ser ~50% upfront). **Calificado** = lead que podía pagar y no cerró.
+- **Venta cerrada** = al menos un pago efectivo (suele ser ~50% upfront). **Calificado** = lead que podía pagar y no cerró.
 - Toda la cartera de clientes es de Código Inmobiliario (sin P2P).
 
 ## Depende de terceros
-- **JuanFran / Joan:** aprobar el resto de `estados_comerciales.json` (Joan); confirmar qué es la etapa «Cerrados»; equivalencia 9 clientes de cartera ↔ 12 registros de entrega; nombres reales de closers; autorizar operaciones externas / conectar Wistia; reenviar la checklist del analista de crecimiento.
-- **Joan:** WhatsApp / outbound / referidos / orgánico / ofertas / resultados de clientes (`docs/09_ingesta_joan.md`).
+- **JuanFran:** autorizar o no operaciones `externo` (lectura en vivo de Meta); clasificar las campañas sin regla.
+- **Joan:** aprobar el resto de `estados_comerciales.json`; qué es la etapa «Cerrados»; equivalencia clientes de cartera ↔ registros de entrega; outbound/referidos/orgánico/pre-call (`docs/09_ingesta_joan.md`).
 - **Eva:** contratos, pagos, costos y tipos de cambio (`docs/08_ingesta_eva.md`).
+- **Responsable técnico:** versión del píxel y VSL declarado, vínculo del evento R2 de Cal.com, Booking UID.
 - **MaKo:** pedidos técnicos en `docs/07_pedidos_a_mako.md`.

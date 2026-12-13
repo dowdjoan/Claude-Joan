@@ -1,0 +1,3 @@
+costo_id,fecha,categoria,monto,moneda,cliente_id,contrato_id,nota
+EJ-COS-001,2026-01-31,publicidad,800,USD,,,ejemplo: inversión de enero
+EJ-COS-002,2026-01-31,directo,300,USD,EJ-CLI-001,EJ-CTR-001,ejemplo: edición

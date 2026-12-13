@@ -1,0 +1,3 @@
+pago_id,contrato_id,fecha_vencimiento,fecha_pago,monto,moneda,tipo,estado,reembolso_monto
+EJ-PAG-001,EJ-CTR-001,2026-01-15,2026-01-15,1000,USD,primer_pago,pagado,
+EJ-PAG-002,EJ-CTR-001,2026-02-15,,1000,USD,cuota,pendiente,

@@ -1,6 +1,6 @@
 # Ingesta de Eva (finanzas)
 
-Carpeta `reporte-diario/entradas/eva/` (ignorada por git). Formato CSV (UTF-8, encabezados exactos) o JSON con la misma estructura. Plantillas vacías en `reporte-diario/plantillas/eva/`. Validador: `mako_ingesta.py` (una fila inválida se descarta e informa; nada se corrige en silencio).
+Carpeta `reporte-diario/entradas/eva/` (ignorada por git). Formato CSV (UTF-8, encabezados exactos) o JSON con la misma estructura. Plantillas vacías, ejemplos ficticios y una guía de una página (`LEEME.md`: columnas, tipos, formato de fecha, moneda, identificadores y reglas de validación) en `reporte-diario/plantillas/eva/`; se regeneran con `python3 generar_plantillas.py` desde el esquema de `mako_ingesta.py`. Validador: `mako_ingesta.py` (una fila inválida se descarta e informa; nada se corrige en silencio).
 
 Relación: **Cliente ID → Oportunidad ID → Contrato ID → Pago ID → Costo ID**.
 

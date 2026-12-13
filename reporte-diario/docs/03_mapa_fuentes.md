@@ -36,6 +36,10 @@ Base `https://hola-mako.com/api/v1`. Solo GET, costo «gratis». WhatsApp y oper
 | `retencion_landing` | `/api/v1/landing/landings/retencion` | — | no |
 | `serie_vsl` | `/api/v1/metricas/vsl/plays` | {'dias': '56'} | no |
 | `tracking_lead` | `/api/v1/crm/leads/{id}/visitas` | — | no |
+| `novedades_pixel` | `/api/v1/landing/pixel/novedades` | — | no |
+| `publicaciones_meta_mako` | `/api/v1/ads/publicaciones` | — | no |
+| `eventos_agenda` | `/api/v1/crm/eventos-agenda` | — | no |
+| `cobertura_guiones` | `/api/v1/ads/estadisticas/cobertura-guiones` | — | no |
 
 ## Consultas del Dashboard (`/metricas/dashboard/datos`)
 

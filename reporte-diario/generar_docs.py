@@ -33,8 +33,10 @@ FUENTE = {"pub": ("Dashboard · conjunto `meta`, solo campañas cuyo ID figura c
           "reu": ("`metricas/numeros` y calendario de llamadas", "fecha de la reunión", "sin marcar ≠ no vino; reprogramaciones sin historial"),
           "eco": ("Dashboard · conjunto `revenue`", "fecha de cierre / cobro registrada en MaKo", "es lo registrado en MaKo, no la contabilidad del negocio; sin Eva no hay verificación")}
 LIM = {"visitas": "incluye página de gracias y de prueba: usar `visitas_ci` para visitantes elegibles",
-       "visitantes": "no sumable; incluye todas las páginas", "play_rate": "el denominador son personas con CUALQUIER evento de VSL (incluye autoplay y otras páginas); no es play ÷ visitantes",
-       "cierres_alta": "cierres = etapa interna `ganado` («Calificado»): no es venta cerrada", "ganados": "idem: no es venta cerrada",
+       "visitantes": "no sumable; incluye todas las páginas", "play_rate": "indicador técnico SECUNDARIO: el denominador son personas con CUALQUIER evento de VSL (incluye autoplay y otras páginas) y no filtra por landing; el indicador principal es `play_propio_pct` (play propio ÷ visitantes elegibles de la landing CI)",
+       "pendiente": "flujo: pendiente de las cuotas con vencimiento DENTRO de la ventana; el saldo total al corte es `saldo_pendiente_corte` (stock, no depende de la ventana)",
+       "saldo_pendiente_corte": "stock actual de cobranza; igual en todas las ventanas por definición",
+       "etapa_calificado_alta": "cuenta la etapa interna `ganado` («Calificado»): no es venta cerrada", "etapa_calificado_fecha": "idem: no es venta cerrada",
        "vendido": "registrado en MaKo; 0 registrado ≠ 0 real", "cobrado": "registrado en MaKo; 0 registrado ≠ 0 real"}
 
 L = ["# Diccionario de métricas (generado desde el código)", "",

@@ -39,6 +39,9 @@ from zoneinfo import ZoneInfo
 sys.path.insert(0, str(Path(__file__).resolve().parent))  # python3 -I no agrega la carpeta del script
 import mako_v4 as V4  # noqa: E402
 import mako_ingesta as ING  # noqa: E402
+import mako_norm as NORM  # noqa: E402
+import mako_pendientes as PEND  # noqa: E402
+import mako_control as CTRL  # noqa: E402
 
 BASE = "https://hola-mako.com"
 API_VERSION = "2026-10-08"
@@ -87,6 +90,11 @@ OPS = {
     "retencion_landing":         ("/api/v1/landing/landings/retencion", {}),
     "serie_vsl":                 ("/api/v1/metricas/vsl/plays", {"dias": "56"}),
     "tracking_lead":             ("/api/v1/crm/leads/{id}/visitas", {}),
+    # a2: lecturas gratuitas de documentación técnica (ninguna dispara eventos ni modifica nada)
+    "novedades_pixel":           ("/api/v1/landing/pixel/novedades", {}),
+    "publicaciones_meta_mako":   ("/api/v1/ads/publicaciones", {}),
+    "eventos_agenda":            ("/api/v1/crm/eventos-agenda", {}),
+    "cobertura_guiones":         ("/api/v1/ads/estadisticas/cobertura-guiones", {}),
 }
 CON_RANGO = ["metricas_negocio", "resumen_marketing", "ingresos", "agendas_meta_crm", "embudo_maduro",
              "rendimiento_anuncios"]
@@ -448,6 +456,25 @@ def crm_ci(D, w, col):
     return suma(f["v"].get(col) for f in t["filas"] if CL.por_id(f["k"]) == V4.CI) or 0
 
 
+def vsl_ventana(D, w):
+    """Reproducción voluntaria de la landing de producción (CI) en una ventana. None si no se midió.
+
+    play_propio = personas que le dieron play ellas mismas (retención «dieron_play»); autoplay = arrancaron y no dieron play;
+    visitantes = visitantes únicos de la página CI del Dashboard (denominador elegible)."""
+    pv = ((getattr(D, "landing", None) or {}).get("por_ventana") or {}).get(w)
+    if not pv or not pv.get("medido") or not pv.get("videos"):
+        return None
+    arr = suma(v_["todos"].get("arrancaron") for v_ in pv["videos"])
+    pro = suma(v_["dieron_play"].get("arrancaron") for v_ in pv["videos"])
+    med = suma(v_["todos"].get("medidos") for v_ in pv["videos"])
+    return {"visitantes": pv.get("visitantes"), "visitas": pv.get("visitas"), "arrancaron": arr, "play_propio": pro,
+            "autoplay": None if arr is None or pro is None else arr - pro, "medidos": med, "videos": len(pv["videos"])}
+
+
+def rechazada(D, k, w):
+    return any(m == k and ww == w for m, ww, _ in (getattr(D, "rechazos", None) or []))
+
+
 def ratio_txt(val, num, den, f):
     """Texto de un ratio: distingue «no calculable (denominador 0)» de «sin dato» (la fuente no lo devolvió)."""
     if val is not None:
@@ -508,7 +535,15 @@ METRICAS = [
     M("lan", "vsl_repro", "Reproducciones de VSL", "n", lambda D, w: v(D.tot(w, "vsl_total", "reproducciones"))),
     M("lan", "vsl_personas", "Personas con eventos de VSL", "n", lambda D, w: v(D.tot(w, "vsl_total", "personas"))),
     M("lan", "vsl_espect", "Espectadores de VSL", "n", lambda D, w: v(D.tot(w, "vsl_total", "espectadores"))),
-    M("lan", "play_rate", "Play rate de MaKo (espectadores ÷ personas con cualquier evento de VSL; incluye autoplay y todas las páginas; NO es play ÷ visitantes)", "pct",
+    M("lan", "play_propio_pct", "Play propio sobre visitantes elegibles de la landing CI (personas que dieron play ÷ visitantes únicos de la página CI; sin autoplay)", "pct",
+      lambda D, w: (lambda x: r_(x["play_propio"], x["visitantes"], 100) if x else (None, None, None))(vsl_ventana(D, w))),
+    M("lan", "play_propio_n", "Personas que dieron play propio (landing CI, por ventana; una persona puede contar en dos videos)", "n",
+      lambda D, w: (lambda x: v(x["play_propio"]) if x else v(None))(vsl_ventana(D, w))),
+    M("lan", "autoplay_personas", "Personas con autoplay sin play propio (landing CI)", "n",
+      lambda D, w: (lambda x: v(x["autoplay"]) if x else v(None))(vsl_ventana(D, w))),
+    M("lan", "cobertura_medicion_vsl", "Cobertura de medición de la retención (medidos ÷ arrancaron, landing CI)", "pct",
+      lambda D, w: (lambda x: r_(x["medidos"], x["arrancaron"], 100) if x else (None, None, None))(vsl_ventana(D, w))),
+    M("lan", "play_rate", "[Indicador técnico secundario] Play rate global de MaKo (espectadores ÷ personas con eventos de VSL; incluye autoplay y TODAS las páginas)", "pct",
       lambda D, w: r_(D.tot(w, "vsl_total", "espectadores"), D.tot(w, "vsl_total", "personas"), 100)),
     M("lan", "clics_cta", "Clics registrados en la landing", "n", lambda D, w: v(D.tot(w, "clics_total", "clics"))),
     M("lan", "form_resp", "Formularios completados (respuestas)", "n", lambda D, w: v(D.tot(w, "formularios", "respuestas"))),
@@ -527,7 +562,7 @@ METRICAS = [
     M("crm", "agendas_alta", "Leads con agenda (por alta)", "n", lambda D, w: v(D.tot(w, "crm_total", "agendas"))),
     M("crm", "asist_alta", "Asistieron (por alta)", "n", lambda D, w: v(D.tot(w, "crm_total", "asistencias"))),
     M("crm", "calif_alta", "Calificados (por alta)", "n", lambda D, w: v(D.tot(w, "crm_total", "calificados"))),
-    M("crm", "cierres_alta", "Cierres registrados (por alta)", "n", lambda D, w: v(D.tot(w, "crm_total", "cierres"))),
+    M("crm", "etapa_calificado_alta", "En etapa «Calificado» (clave interna `ganado`), por alta — NO es venta cerrada", "n", lambda D, w: v(D.tot(w, "crm_total", "cierres"))),
     M("crm", "conv_agenda", "Agenda ÷ leads", "pct", lambda D, w: r_(D.tot(w, "crm_total", "agendas"), D.tot(w, "crm_total", "leads"), 100)),
     M("crm", "conv_asist", "Asistieron ÷ agendas", "pct",
       lambda D, w: r_(D.tot(w, "crm_total", "asistencias"), D.tot(w, "crm_total", "agendas"), 100)),
@@ -540,7 +575,7 @@ METRICAS = [
     M("reu", "r1_sinmarcar", "R1 sin marcar", "n", lambda D, w: v(rep(D, w, "t", "j1_sin_marcar"))),
     M("reu", "r2_prog", "R2 programadas", "n", lambda D, w: v(rep(D, w, "t", "j2_programadas"))),
     M("reu", "r2_real", "R2 realizadas", "n", lambda D, w: v(rep(D, w, "t", "j2_realizadas"))),
-    M("reu", "ganados", "Cierres (ganados) en el período", "n", lambda D, w: v(rep(D, w, "t", "ganados"))),
+    M("reu", "etapa_calificado_fecha", "En etapa «Calificado» (clave `ganado`) por fecha de cierre registrada — NO es venta cerrada", "n", lambda D, w: v(rep(D, w, "t", "ganados"))),
     M("reu", "cobertura_marcado", "Cobertura de asistencia marcada ((realizadas+no-show) ÷ programadas)", "pct",
       lambda D, w: r_(suma([rep(D, w, "t", "j1_realizadas"), rep(D, w, "t", "j1_noshow")]), rep(D, w, "t", "j1_programadas"), 100)),
     M("reu", "show_piso", "Show rate piso (realizadas ÷ programadas)", "pct",
@@ -552,9 +587,10 @@ METRICAS = [
     # --- Economía registrada en MaKo
     M("eco", "vendido", "Vendido registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "vendido"))),
     M("eco", "cobrado", "Cobrado registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "cobrado"))),
-    M("eco", "pendiente", "Pendiente registrado en MaKo (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "pendiente"))),
+    M("eco", "pendiente", "Pendiente de las cuotas con vencimiento en la ventana (USD)", "usd", lambda D, w: v(D.tot(w, "revenue_total", "pendiente"))),
+    M("eco", "saldo_pendiente_corte", "Saldo pendiente al corte (stock actual, igual en todas las ventanas)", "usd",
+      lambda D, w: v(n((D.est_t("cobranza_urgencia") or {}).get("tot", {}).get("pendiente")))),
     M("eco", "primeros_pagos", "Clientes con primer pago en la ventana (venta cerrada = ≥1 pago)", "n", lambda D, w: v(n((D.op_json(w, "ingresos") or {}).get("clientes_con_primer_pago_en_ventana")))),
-    M("eco", "cierres_rev", "Cierres con monto en el Dashboard de ingresos de MaKo (referencia)", "n", lambda D, w: v(D.tot(w, "revenue_total", "cierres"))),
 ]
 ETIQ_BLOQUE = {"pub": "Publicidad (solo campañas de Código Inmobiliario)", "lan": "Landing y VSL",
                "crm": "Funnel por fecha de alta del lead", "reu": "Reuniones por fecha de reunión",
@@ -612,8 +648,18 @@ def extraer(cli, D, hoy):
     extraer_reuniones(cli, D, hoy)
     extraer_fichas(cli, D, hoy)
     V4.universo_leads(cli, D, hoy, D.cov)
-    V4.extraer_landing(cli, D, D.cov, CL)
-    V4.extraer_tracking(cli, D, D.cov, CL)
+    for nombre, fn, args in (("hora Argentina de cada lead", V4.extraer_alta_art, (cli, D, hoy, D.cov)),
+                             ("landing y VSL", V4.extraer_landing, (cli, D, D.cov, CL)),
+                             ("trazabilidad por lead", V4.extraer_tracking, (cli, D, D.cov, CL)),
+                             ("lecturas técnicas", V4.extraer_tecnico, (cli, D, D.cov, hoy)),
+                             ("cobertura del calendario", V4.extraer_calendario_cmp, (cli, D, hoy))):
+        try:
+            fn(*args)
+        except Acceso401:
+            raise
+        except Exception as e:  # un paso opcional que falla no tumba el reporte: queda dicho en las notas y en la cobertura
+            D.notas.append(f"Paso «{nombre}» falló y se omitió: {type(e).__name__}: {str(e)[:160]}")
+            D.cov.add(f"paso opcional: {nombre}", "ult90", esperado=1, recuperadas=0, errores=1, nota=f"{type(e).__name__}")
 
 
 def extraer_pipeline(cli, D):
@@ -660,7 +706,10 @@ def estado_fuentes(D):
 
 
 def bloque_cabecera(D, hoy, ahora, version):
-    todas, mal = estado_fuentes(D)
+    N = getattr(D, "norm", None)
+    reg = getattr(D, "registro", []) or []
+    mal = [r for r in reg if not r.get("ok")]
+    todas = reg
     L = [f"# Reporte diario — Código Inmobiliario — {hoy.isoformat()}", ""]
     L.append(f"Extracción: {ahora:%Y-%m-%d %H:%M} (hora Argentina). Versión del extractor: {version}. "
              f"Ventanas en días completos hasta {(hoy - timedelta(days=1)).isoformat()}. "
@@ -668,8 +717,8 @@ def bloque_cabecera(D, hoy, ahora, version):
     L.append("Convención: **sin dato** = la fuente no lo devolvió (no es cero). Un cero es un cero que MaKo informó. "
              "Los ratios se recalculan siempre desde numerador y denominador; ningún porcentaje se promedia entre días.")
     if mal:
-        motivos = sorted({f"{k}: {r.get('error')}" for w, k, r in mal if isinstance(r, dict) and r.get("error")})
-        L += ["", f"> **ACCESO INCOMPLETO A MAKO: {len(mal)} de {len(todas)} consultas fallaron.**"]
+        motivos = sorted({f"{r.get('op') or r.get('etq')}: {r.get('error') or 'HTTP ' + str(r.get('status'))}" for r in mal})
+        L += ["", f"> **ACCESO INCOMPLETO A MAKO: {len(mal)} de {len(todas)} consultas fallaron** (contador único; ver «Estado de las fuentes»)."]
         L += [f"> - {m}" for m in motivos[:6]]
         if len(mal) == len(todas):
             L.append("> Ninguna fuente respondió: este reporte NO contiene números.")
@@ -680,7 +729,7 @@ def bloque_cabecera(D, hoy, ahora, version):
 
 RESUMEN = ["gasto_ci", "ctr_enlace_ci", "cpc_enlace_ci", "cpm_ci", "agenda_meta_ci", "costo_agenda_meta_ci", "leads",
            "agendas_alta", "r1_prog", "r1_real", "r1_noshow", "r1_sinmarcar", "cobertura_marcado", "calif_alta",
-           "visitas_ci", "visitantes_ci", "play_rate", "primeros_pagos", "cierres_rev", "vendido", "cobrado", "pendiente"]
+           "visitas_ci", "visitantes_ci", "play_propio_pct", "autoplay_personas", "primeros_pagos", "vendido", "cobrado", "pendiente", "saldo_pendiente_corte"]
 
 
 def bloque_resumen(D, MET):
@@ -692,7 +741,7 @@ def bloque_resumen(D, MET):
     for k in RESUMEN:
         m_ = por_clave[k]
         g = lambda w: MET[k].get(w, (None,))[0]
-        filas.append([m_["etiqueta"]] + [fnum(g(w), m_["fmt"]) for w in ("ayer", "ult7", "ult28", "mes_actual")])
+        filas.append([m_["etiqueta"]] + ["**rechazada (no concilia)**" if rechazada(D, k, w) else fnum(g(w), m_["fmt"]) for w in ("ayer", "ult7", "ult28", "mes_actual")])
     L += tabla_md(["Métrica", "Ayer", "7 días", "28 días", "Mes actual"], filas)
     return L
 
@@ -793,14 +842,14 @@ def bloque_validacion(D, MET, hoy):
         am = D.op_json(w, "agendas_meta_crm") or {}
         cons.append(chk(f"AGENDA {w}: Meta (campañas CI) {fnum(ci(D,w,'agendas'))} · Meta (cuenta) {fnum(D.tot(w,'meta_total','agendas'))} · MaKo «según Meta» {fnum(n(am.get('agendas_segun_meta')))} · CRM «según CRM» {fnum(n(am.get('agendas_segun_crm')))} · agendas creadas {fnum(n(tt.get('agendas_creadas')))} · R1 programadas {fnum(n(tt.get('j1_programadas')))}",
                         "Meta mide eventos del píxel; el CRM mide reuniones. Sin Booking UID vinculado NO están conciliadas aunque se parezcan", "NO CONCILIADO"))
-        cie = rep(D, w, "t", "ganados")
-        cons.append(chk(f"Cierres {w}: MaKo cuenta {fnum(cie)} (leads con fecha de cierre en la etapa «Calificado», clave interna `ganado`) · leads hoy en etapa «Cerrados»: {n_etapa(D, 'Cerrados')} (stock)",
-                        "definición de JuanFran (13/12): venta cerrada = al menos un pago (suele ser ~50% upfront); «Calificado» = podía pagar y no cerró. Los cierres de MaKo cuentan «Calificado», no pagos", "NO CONCILIADO"))
+        cal_et = rep(D, w, "t", "ganados")
+        cons.append(chk(f"Etapa «Calificado» {w}: MaKo cuenta {fnum(cal_et)} leads (clave interna `ganado`) · leads hoy en etapa «Cerrados»: {n_etapa(D, 'Cerrados')} (stock)",
+                        "no es venta cerrada: venta cerrada = al menos un pago efectivo (definición de JuanFran, 13/12) y los cobros reales los carga Eva. No se informan cierres, close rate, CAC ni ROAS", "INFO"))
         g_anu = suma(a["gasto"] for a in anuncios_unidos(D, w) if a["neg"] == V4.CI)
         g_ci = ci(D, w, "gasto")
         if g_anu is not None and g_ci is not None:
-            cons.append(chk(f"Suma de anuncios CI {w}: {fnum(g_anu,'usd')} vs inversión de campañas CI {fnum(g_ci,'usd')}",
-                            "los anuncios sin campaña conocida se asumen de CI: la suma debe coincidir", "OK" if abs(g_anu - g_ci) < 0.5 else "REVISAR"))
+            cons.append(chk(f"Suma de anuncios de campañas CI {w}: {fnum(g_anu,'usd')} vs inversión de campañas CI {fnum(g_ci,'usd')}",
+                            "solo anuncios cuya campaña está confirmada como CI por ID; los de campañas sin clasificar quedan aparte como «desconocido» y no se asumen CI", "OK" if abs(g_anu - g_ci) < 0.5 else "REVISAR"))
         # cobertura de filas
         for spec in ("meta_campana", "meta_conjunto", "meta_anuncio", "crm_anuncio", "crm_closer"):
             t = D.t(w, spec)
@@ -813,6 +862,17 @@ def bloque_validacion(D, MET, hoy):
     L += ["", f"**Clasificación por ID de campaña** (`clasificacion_negocio.json`, confirmación: {CL.confirmado_por}): "
           f"CI USD {fnum(ci(D, 'ult28', 'gasto'), 'usd')} · P2P USD {fnum(p, 'usd')} · negocio DESCONOCIDO USD {fnum(dg, 'usd')} (28 días). "
           "P2P y desconocido se excluyen de todos los ratios de CI; el nombre de la campaña nunca decide."]
+    wsn = [w for w in VENTANAS_TABLERO if w in D.vent]
+    filas_n = [["Código Inmobiliario (campañas CI por ID)"] + [fnum(ci(D, w, "gasto"), "usd") for w in wsn],
+               ["P2P (excluido de CI)"] + [fnum(p2p_gasto(D, w), "usd") for w in wsn],
+               ["Desconocido: campañas sin regla (excluido de CI; no se asume CI)"] + [fnum(desc_gasto(D, w), "usd") for w in wsn],
+               ["**Cuenta publicitaria completa**"] + [fnum(D.tot(w, "meta_total", "gasto"), "usd") for w in wsn]]
+    L += ["", "**Inversión de la cuenta por negocio** (USD; la suma de las tres primeras filas es la cuarta: ver conciliación 1.4):", ""] + tabla_md(["Negocio"] + [ETIQ[w] for w in wsn], filas_n)
+    if CL.sin_regla and "ult90" in D.vent:
+        g90 = {str(f.get("ref")): n(f["v"].get("gasto")) for f in D.filas("ult90", "meta_campana")}
+        L += ["", "Campañas sin regla de negocio en los últimos 90 días (excluidas de los ratios de CI hasta que JuanFran/Joan confirmen su negocio):", ""]
+        L += tabla_md(["ID de campaña", "Nombre", "Pista por nombre (no decide)", "Gasto 90 días (USD)"],
+                      [[i, nm, CL.pista_nombre(nm) or "ninguna", fnum(g90.get(i), "usd")] for i, nm in CL.sin_regla.items()])
     if CL.sin_archivo:
         alertas.append("Falta `clasificacion_negocio.json` (está fuera de git: copiar de `clasificacion_negocio.ejemplo.json` y cargar los IDs de campaña). Sin él, TODAS las campañas son «desconocido» y no se informa ningún dato de CI.")
     if CL.sin_regla:
@@ -837,7 +897,7 @@ def bloque_tablero(D, MET):
         filas = []
         for m_ in [x for x in METRICAS if x["bloque"] == bl]:
             g = lambda w, k=m_["clave"]: MET[k].get(w, (None,))[0]
-            mt = lambda w, k=m_["clave"], f=m_["fmt"]: ratio_txt(*MET[k].get(w, (None, None, None)), f)
+            mt = lambda w, k=m_["clave"], f=m_["fmt"]: "**rechazada**" if rechazada(D, k, w) else ratio_txt(*MET[k].get(w, (None, None, None)), f)
             f = m_["fmt"]
             d7, p7 = delta(g("ult7"), g("ult7_previos"), f)
             d28, p28 = delta(g("ult28"), g("ult28_previos"), f)
@@ -913,25 +973,31 @@ def tabla_anuncios(D, w):
         if c is None and tabla_crm and not tabla_crm.get("fuera"):
             c = {k_: 0 for k_ in ("leads", "agendas", "asistencias", "calificados", "cierres", "vendido", "cobrado")}
         g = lambda k: n(c.get(k)) if c else None
-        ag, asi, cal, cie = g("agendas"), g("asistencias"), g("calificados"), g("cierres")
+        ag, asi, cal = g("agendas"), g("asistencias"), g("calificados")
         com.append([recortar(a["anuncio"]), fnum(g("leads")), fnum(ag), fnum(div(a["gasto"], ag), "usd"), fnum(asi),
-                    fnum(cal), fnum(div(a["gasto"], cal), "usd"), "sin dato", fnum(cie), fnum(g("cobrado"), "usd"),
-                    fnum(div(a["gasto"], cie), "usd") if cie else "sin cierres registrados",
-                    fnum(div(g("vendido"), a["gasto"]), "x") if cie else "sin cierres registrados",
-                    fnum(div(g("cobrado"), a["gasto"]), "x") if cie else "sin cierres registrados", recortar(a["veredicto"] or "sin dato", 14)])
+                    fnum(cal), fnum(div(a["gasto"], cal), "usd"), recortar(a["veredicto"] or "sin dato", 14)])
     L += tabla_md(["Anuncio", "Campaña", "Gasto", "% gasto", "% acum.", "Impr.", "Alcance", "Frec.", "CPM", "Clics enlace", "CTR enlace",
                    "CPC enlace", "Hook", "Hold", "Visitas LP (Meta)", "AGENDA Meta", "USD/AGENDA Meta"], ent)
     L += ["", "Resultados comerciales por anuncio (atribución **registrada** en el CRM, por fecha de alta del lead; no corroborada):", ""]
-    L += tabla_md(["Anuncio", "Leads CRM", "Agendas CRM", "USD/agenda CRM", "Asistieron", "Calificados", "USD/calificado", "Ofertas",
-                   "Cierres", "Cobrado USD", "CAC", "ROAS contratado", "ROAS cobrado", "Veredicto MaKo"], com)
+    L += tabla_md(["Anuncio", "Leads CRM", "Agendas CRM", "USD/agenda CRM", "Asistieron", "Calificados", "USD/calificado", "Veredicto MaKo"], com)
+    L += ["", "**Cierres, CAC y ROAS por anuncio: no calculables** (rechazados). Una venta cerrada exige un pago efectivo y los cobros reales los carga Eva; "
+          "la etapa «Calificado» de MaKo no es una venta."]
     tc = D.t(w, "crm_anuncio")
     lt = D.tot(w, "crm_total", "leads")
     if tc and lt is not None:
         atr = suma(f["v"].get("leads") for f in tc["filas"])
         L += ["", f"Leads del CRM en la ventana: {fnum(lt)}; atribuidos a un anuncio con nombre: {fnum(atr)}; "
               f"sin anuncio atribuido: {fnum(lt - atr if atr is not None else None)}" + (f" (tabla truncada: {tc['fuera']} filas fuera)" if tc.get("fuera") else "") + "."]
-    if p2p:
-        L += ["", f"Excluidos por ser campañas P2P: {len(p2p)} anuncios, USD {fnum(suma(a['gasto'] for a in p2p),'usd')}."]
+    desc = [a for a in ads if a["neg"] not in (V4.CI, V4.P2P)]
+    sin_ci = [a for a in ci_ads if not a["gasto"]]
+    L += ["", f"**Universo de esta tabla:** anuncios de campañas CI confirmadas por ID, {len(ci_ads)} con inversión en la ventana (USD {fnum(total,'usd')}). "
+          f"**Excluidos:** {len(p2p)} anuncios de campañas P2P (USD {fnum(suma(a['gasto'] for a in p2p) or 0,'usd')}) y "
+          f"{len(desc)} anuncios de campañas sin clasificar → negocio «desconocido» (USD {fnum(suma(a['gasto'] for a in desc) or 0,'usd')}); "
+          "los desconocidos no se asumen CI ni entran en ningún ratio de CI hasta que JuanFran/Joan confirmen su negocio."]
+    g_ci_camp, g_ads = ci(D, w, "gasto"), total
+    if g_ci_camp is not None and g_ads is not None:
+        L += [f"Diferencia entre la inversión CI de campañas (USD {fnum(g_ci_camp,'usd')}) y la suma de estos anuncios (USD {fnum(g_ads,'usd')}): USD {fnum(round(g_ci_camp - g_ads, 2),'usd')}"
+              + (" (sin diferencia)." if abs(g_ci_camp - g_ads) < 0.5 else " — explicada en la conciliación 1.2/1.4.")]
     # concentración
     acum, cuantos = 0.0, 0
     for a in ci_ads:
@@ -966,9 +1032,12 @@ def bloque_publicidad(D, MET):
                           fnum(div(v_.get("gasto"), v_.get("clics")), "usd"), fnum(div(v_.get("gasto"), v_.get("impresiones"), 1000), "usd"),
                           fnum(v_.get("vistas_landing")), fnum(v_.get("agendas")), fnum(div(v_.get("gasto"), v_.get("agendas")), "usd"),
                           fnum(n(cv.get("agendas"))) if c else "sin dato", fnum(n(cv.get("asistencias"))) if c else "sin dato",
-                          fnum(n(cv.get("calificados"))) if c else "sin dato", fnum(n(cv.get("cierres"))) if c else "sin dato"])
+                          fnum(n(cv.get("calificados"))) if c else "sin dato"])
         L += tabla_md(["Campaña", "Gasto", "Impr.", "Clics enlace", "CTR enlace", "CPC enlace", "CPM", "Visitas LP (Meta)", "AGENDA Meta",
-                       "USD/AGENDA", "Agendas CRM", "Asistieron", "Calificados", "Cierres"], filas) + [""]
+                       "USD/AGENDA", "Agendas CRM", "Asistieron", "Calificados"], filas)
+        g_cuenta = D.tot(w, "meta_total", "gasto")
+        L += ["", f"Universo: todas las campañas de la cuenta con gasto en la ventana (USD {fnum(g_cuenta,'usd')}) = CI USD {fnum(ci(D,w,'gasto'),'usd')} + P2P USD {fnum(p2p_gasto(D,w),'usd')} + desconocido USD {fnum(desc_gasto(D,w),'usd')}. "
+              "Solo las filas CI entran en los ratios de CI.", ""]
         if w == "ayer":
             continue
         L += [f"### Conjuntos — {ETIQ[w]}", ""]
@@ -976,10 +1045,10 @@ def bloque_publicidad(D, MET):
         for a in anuncios_unidos(D, w):
             if a["neg"] != V4.CI:
                 continue
-            x = por_conj.setdefault(a["conjunto"] or "(sin conjunto)", {"ag": 0, "asi": 0, "cal": 0, "cie": 0, "tiene": False})
+            x = por_conj.setdefault(a["conjunto"] or "(sin conjunto)", {"ag": 0, "asi": 0, "cal": 0, "tiene": False})
             if a["crm"]:
                 x["tiene"] = True
-                for k_, kk in (("ag", "agendas"), ("asi", "asistencias"), ("cal", "calificados"), ("cie", "cierres")):
+                for k_, kk in (("ag", "agendas"), ("asi", "asistencias"), ("cal", "calificados")):
                     x[k_] += n(a["crm"].get(kk)) or 0
         filas = []
         for f in D.filas(w, "meta_conjunto"):
@@ -993,9 +1062,9 @@ def bloque_publicidad(D, MET):
                           fnum(div(v_.get("gasto"), v_.get("impresiones"), 1000), "usd"), fnum(v_.get("vistas_landing")), fnum(v_.get("agendas")),
                           fnum(div(v_.get("gasto"), v_.get("agendas")), "usd"),
                           fnum(x["ag"]) if tiene else "sin dato", fnum(x["asi"]) if tiene else "sin dato",
-                          fnum(x["cal"]) if tiene else "sin dato", fnum(x["cie"]) if tiene else "sin dato"])
+                          fnum(x["cal"]) if tiene else "sin dato"])
         L += tabla_md(["Conjunto", "Gasto", "Impr.", "Clics enlace", "CTR enlace", "CPC enlace", "CPM", "Visitas LP (Meta)", "AGENDA Meta",
-                       "USD/AGENDA", "Agendas CRM*", "Asistieron*", "Calificados*", "Cierres*"], filas)
+                       "USD/AGENDA", "Agendas CRM*", "Asistieron*", "Calificados*"], filas)
         L += ["", "*Resultados del CRM sumados desde los anuncios de cada conjunto.", ""]
     for w in ("ult28", "ult7", "ayer"):
         L += [f"### Anuncios — {ETIQ[w]}", ""] + tabla_anuncios(D, w) + [""]
@@ -1013,23 +1082,40 @@ def bloque_publicidad(D, MET):
             fila.append(f"{fnum(x['gasto'],'usd')} / {fnum(x['agenda_meta'])}" if x and x["gasto"] is not None else "—")
         filas.append(fila)
     L += tabla_md(["Anuncio (gasto USD / AGENDA Meta)"] + [ETIQ[w] for w in wins], filas)
-    # retención de creativos
-    L += ["", "### Retención de creativos (por guion) — 28 días", ""]
-    res = {f["k"]: f["v"] for f in D.filas("ult28", "guion_resultado")}
-    filas = []
-    for f in D.filas("ult28", "guion_retencion"):
-        v_ = f["v"]
-        r2 = res.get(f["k"], {})
-        filas.append([recortar(f["k"], 36), fnum(v_.get("gasto"), "usd"), fnum(v_.get("impresiones")), fnum(v_.get("plays_3s")),
-                      fnum(div(v_.get("plays_3s"), v_.get("impresiones"), 100), "pct"), fnum(v_.get("thruplays")),
-                      fnum(div(v_.get("thruplays"), v_.get("plays_3s"), 100), "pct"), fnum(v_.get("p25")), fnum(v_.get("p50")),
-                      fnum(v_.get("p75")), fnum(v_.get("p100")), fnum(div(v_.get("p100"), v_.get("plays_3s"), 100), "pct"),
-                      fnum(n(r2.get("agendas"))), fnum(n(r2.get("cierres")))])
-    L += tabla_md(["Guion", "Gasto", "Impr.", "Plays 3s", "Hook (3s÷impr.)", "ThruPlays", "ThruPlay÷3s", "25%", "50%", "75%", "100%",
-                   "100%÷3s", "Agendas", "Cierres"], filas)
-    t = D.t("ult28", "guion_retencion")
-    if t and t.get("fuera"):
-        L.append(f"\nTruncado: {t['fuera']} guiones fuera del límite de {LIMITE_DASH}.")
+    # retención de creativos (por guion), con su residuo explícito
+    N = getattr(D, "norm", None)
+    L += ["", "### Retención de creativos (por guion) — universo: anuncios CI con guion asignado", ""]
+    L += ["Cada tabla suma los guiones de los anuncios de campañas CI; los anuncios CI que no tienen guion asignado en MaKo aparecen como fila de residuo, "
+          "de modo que la tabla siempre cierra contra la inversión CI de la ventana.", ""]
+    for w in ("ult28", "ult7", "ult90"):
+        if not D.t(w, "guion_retencion"):
+            continue
+        res = {f["k"]: f["v"] for f in D.filas(w, "guion_resultado")}
+        filas = []
+        for f in D.filas(w, "guion_retencion"):
+            v_ = f["v"]
+            r2 = res.get(f["k"], {})
+            filas.append([recortar(f["k"], 36), fnum(v_.get("gasto"), "usd"), fnum(v_.get("impresiones")), fnum(v_.get("plays_3s")),
+                          fnum(div(v_.get("plays_3s"), v_.get("impresiones"), 100), "pct"), fnum(v_.get("thruplays")),
+                          fnum(div(v_.get("thruplays"), v_.get("plays_3s"), 100), "pct"), fnum(v_.get("p25")), fnum(v_.get("p50")),
+                          fnum(v_.get("p75")), fnum(v_.get("p100")), fnum(div(v_.get("p100"), v_.get("plays_3s"), 100), "pct"),
+                          fnum(n(r2.get("agendas")))])
+        g = (N or {}).get("guiones", {}).get(w)
+        if g:
+            filas.append(["**Anuncios CI sin guion asignado (residuo)**", fnum(g["residuo_sin_guion"], "usd")] + ["—"] * 10)
+            filas.append(["**Inversión CI de la ventana**", fnum(g["gasto_ci"], "usd")] + ["—"] * 10)
+        L += [f"**{ETIQ[w]}** ({D.vent[w][0]} a {D.vent[w][1]})", ""]
+        L += tabla_md(["Guion", "Gasto", "Impr.", "Plays 3s", "Hook (3s÷impr.)", "ThruPlays", "ThruPlay÷3s", "25%", "50%", "75%", "100%",
+                       "100%÷3s", "Agendas Meta"], filas)
+        t = D.t(w, "guion_retencion")
+        if t and t.get("fuera"):
+            L.append(f"\nTruncado: {t['fuera']} guiones fuera del límite de {LIMITE_DASH}.")
+        L.append("")
+    cg = (getattr(D, "tecnico", None) or {}).get("cobertura_guiones")
+    if cg:
+        L += ["Cobertura de análisis de guiones según MaKo (`cobertura_guiones`, ventana de 28 días): " +
+              "; ".join(f"{k}: {v_}" for k, v_ in cg.items() if not isinstance(v_, (dict, list))) + ". "
+              "Los anuncios con métricas y sin fila de análisis (sin transcripción o sin guion) son el residuo de arriba.", ""]
     return L
 
 
@@ -1082,12 +1168,11 @@ def bloque_landing(D, MET):
         L += ["", "Clics por destino / CTA (los 8 principales):", ""] + tabla_md(["Destino", "Clics", "Personas"],
               [[recortar(f["k"], 60), fnum(f["v"].get("clics")), fnum(f["v"].get("personas"))] for f in D.filas(w, "clics_destino")[:8]])
         crm_o = {f["k"]: f["v"] for f in D.filas(w, "crm_origen")}
-        vis = D.tot(w, "visitas_total", "visitantes")
         lp = crm_o.get("Landing", {})
         L += ["", f"Formularios completados: {fnum(D.tot(w,'formularios','respuestas'))} respuestas de {fnum(D.tot(w,'formularios','leads'))} leads. "
               f"Agendas CRM con origen Landing (por alta): {fnum(n(lp.get('agendas')))}. "
-              f"Conversión visitante único → agenda (origen Landing): {fnum(div(lp.get('agendas'), vis, 100), 'pct')} "
-              f"(numerador {fnum(n(lp.get('agendas')))}, denominador {fnum(vis)}; bases de fecha distintas: alta vs. visita).", ""]
+              "**No se calcula «visitante → agenda»:** no existe un vínculo individual visitante → reserva (MaKo no expone el identificador del visitante ni el Booking UID), "
+              "y visitas (por fecha de visita) y agendas (por fecha de alta) tienen bases de fecha distintas.", ""]
     return L
 
 
@@ -1128,7 +1213,7 @@ def bloque_funnel(D, MET):
         fila("Calificados por fecha de cierre registrada (etapa «Calificado»; NO es venta cerrada)", tt("ganados")),
     ]
     L += tabla_md(cab, filas)
-    L += ["", f"Stock actual (no es un flujo): {n_etapa(D, 'Calificado')} leads en la etapa «Calificado» (clave interna `ganado`, la que MaKo cuenta como cierre) y {n_etapa(D, 'Cerrados')} en la etapa «Cerrados». "
+    L += ["", f"Stock actual (no es un flujo): {n_etapa(D, 'Calificado')} leads hoy en la etapa «Calificado» (clave interna `ganado`; MaKo la llama «cierre», pero NO es venta cerrada) y {n_etapa(D, 'Cerrados')} en la etapa «Cerrados». "
           "Definición confirmada por JuanFran (13/12): **venta cerrada = al menos un pago registrado** (suele ser la mitad del total, upfront); «Calificado» = lead que cumplía criterios para pagar y no cerró. Por eso las ventas cerradas se leen en «Primeros pagos» y no en «Calificados».", "",
           "«sin dato» = MaKo no lo registra o no lo expone: cancelaciones y reprogramaciones (la fecha de reunión se pisa al reagendar y una "
           "reunión cancelada deja la fecha vacía), ofertas presentadas, aceptaciones y pendientes de calificación. "
@@ -1143,18 +1228,19 @@ def bloque_funnel(D, MET):
     conv("Agenda ÷ leads", lambda w: D.tot(w, "crm_total", "agendas"), lambda w: D.tot(w, "crm_total", "leads"), "por alta")
     conv("Asistieron ÷ agendas", lambda w: D.tot(w, "crm_total", "asistencias"), lambda w: D.tot(w, "crm_total", "agendas"), "por alta (cohorte inmadura)")
     conv("Calificados ÷ asistieron", lambda w: D.tot(w, "crm_total", "calificados"), lambda w: D.tot(w, "crm_total", "asistencias"), "por alta")
-    conv("Cierres ÷ calificados", lambda w: D.tot(w, "crm_total", "cierres"), lambda w: D.tot(w, "crm_total", "calificados"), "por alta")
-    conv("Cierres ÷ asistieron", lambda w: D.tot(w, "crm_total", "cierres"), lambda w: D.tot(w, "crm_total", "asistencias"), "por alta")
     conv("R1 realizadas ÷ programadas (piso)", tt("j1_realizadas"), tt("j1_programadas"), "fecha de reunión; el sin marcar cuenta como no realizada")
     conv("R1 realizadas ÷ (realizadas + no-show)", tt("j1_realizadas"), lambda w: suma([rep(D, w, "t", "j1_realizadas"), rep(D, w, "t", "j1_noshow")]), "fecha de reunión; solo marcadas")
     conv("Cobertura de asistencia marcada", lambda w: suma([rep(D, w, "t", "j1_realizadas"), rep(D, w, "t", "j1_noshow")]), tt("j1_programadas"), "fecha de reunión")
     conv("R2 programadas ÷ R1 realizadas", tt("j2_programadas"), tt("j1_realizadas"), "fecha de reunión")
     L += ["### Conversiones con numerador, denominador y base"] + [""] + tabla_md(["Conversión", "Ventana", "Numerador", "Denominador", "Tasa", "Base de fecha / cobertura"], filas)
+    L += ["", "**No se calculan** (rechazadas hasta tener los registros): *close rate real* (ventas cerradas ÷ calificados o ÷ reuniones realizadas), *CAC real* y *ROAS real*. "
+          "Venta cerrada = al menos un pago efectivo; los cobros reales que no pasan por MaKo (transferencia, efectivo) los carga Eva. "
+          "La etapa «Calificado» (clave `ganado`) no es venta: dividir por ella daría una tasa de cierre falsa.", ""]
     # maduras
     em = D.op_json("ult28", "embudo_maduro") or {}
     L += ["", f"Cohortes maduras (R1 hace 14 días o más, histórico): {fnum(n(em.get('cohortes_maduras')))} semanas, {fnum(n(em.get('reuniones_1')))} R1, "
-          f"{fnum(n(em.get('asistencias')))} asistencias, {fnum(n(em.get('limpias')))} limpias, {fnum(n(em.get('cierres')))} cierres "
-          f"(cierre ÷ limpias: {fnum(n(em.get('tasa_cierre_madura_pct')), 'pct')})."]
+          f"{fnum(n(em.get('asistencias')))} asistencias, {fnum(n(em.get('limpias')))} limpias, {fnum(n(em.get('cierres')))} en etapa «Calificado» (clave `ganado`). "
+          "La «tasa de cierre madura» que calcula MaKo no se usa: parte de esa etapa, que no es venta cerrada."]
     # cortes
     def corte(spec, titulo, ventanas_=("ult28", "ult7")):
         out = []
@@ -1165,14 +1251,15 @@ def bloque_funnel(D, MET):
                 filas_.append([recortar(f["k"], 36), fnum(n(v_.get("leads"))), fnum(n(v_.get("agendas"))), fnum(n(v_.get("asistencias"))),
                                fnum(n(v_.get("calificados"))), fnum(n(v_.get("cierres"))), fnum(n(v_.get("vendido")), "usd") if "vendido" in v_ else "—",
                                fnum(n(v_.get("cobrado")), "usd") if "cobrado" in v_ else "—"])
-            out += [f"### {titulo} — {ETIQ[w]}", ""] + tabla_md([titulo.split(' (')[0], "Leads", "Agendas", "Asistieron", "Calificados", "Cierres", "Vendido", "Cobrado"], filas_) + [""]
+            out += [f"### {titulo} — {ETIQ[w]}", ""] + tabla_md([titulo.split(' (')[0], "Leads", "Agendas", "Asistieron", "Calificados", "En etapa Calificado (`ganado`; no es venta)", "Vendido", "Cobrado"], filas_) + [""]
         return out
     L += [""] + corte("crm_closer", "Vendedor (closer; base: fecha de agenda)")
     L += ["Los nombres de closers pueden salir anonimizados («Closer 1») por HTTP; si es así, falta el mapa de nombres.", ""]
     L += corte("crm_origen", "Canal de origen (base: alta)", ("ult28",)) + corte("crm_producto", "Oferta / producto (base: alta)", ("ult28",))
     L += corte("crm_etapa", "Etapa actual del lead (base: alta)", ("ult28",))
-    L += ["### Motivos de pérdida documentados — 28 días", ""] + tabla_md(["Motivo", "Leads", "Cierres"],
+    L += ["### Motivos registrados en MaKo — 28 días (todos los leads, sin separar tipo de salida)", ""] + tabla_md(["Motivo", "Leads", "En etapa Calificado (`ganado`)"],
           [[recortar(f["k"], 40), fnum(n(f["v"].get("leads"))), fnum(n(f["v"].get("cierres")))] for f in D.filas("ult28", "crm_motivo")])
+    L += bloque_salidas(D, getattr(D, "norm", None))
     L += ["", "«Segmento» (agentes, dueños, brokers, proyectos) no existe como campo en MaKo: sin dato.", ""]
     return L
 
@@ -1189,7 +1276,7 @@ def ultimo_y_proximo(l, hoy):
     hs = [dict(x, iso=fecha_iso(x.get("fecha"))) for x in (l.get("hitos") or [])]
     hechos = sorted([x for x in hs if x.get("estado") == "done" and x["iso"]], key=lambda x: x["iso"])
     prox = sorted([x for x in hs if x.get("estado") != "done" and x["iso"] and x["iso"] >= hoy.isoformat()], key=lambda x: x["iso"])
-    ult = f"{hechos[-1]['iso']} · {hechos[-1]['hito']}" if hechos else "sin dato"
+    ult = f"{hechos[-1]['iso']} · «{hechos[-1]['hito']}» (texto de MaKo)" if hechos else "sin dato"
     nxt = f"{prox[0]['iso']} · {prox[0]['hito']}" if prox else "sin próximo paso registrado"
     return ult, nxt, bool(prox)
 
@@ -1256,44 +1343,60 @@ def bloque_pipeline(D, hoy):
 
 # ----------------------------------------------------------------------------- bloque 7: economía
 def bloque_economia(D, MET):
+    N = getattr(D, "norm", None)
     L = ["", "## 7. Economía del negocio", ""]
-    L.append("**Lo que sigue es lo registrado en MaKo, no las ventas reales.** Venta cerrada = al menos un pago (definición de JuanFran). Si MaKo muestra 0 pagos, significa «0 registrados»: "
+    L.append("**Lo que sigue es lo registrado en MaKo, no las ventas reales.** Venta cerrada = al menos un pago efectivo (definición de JuanFran). Si MaKo muestra 0 pagos, significa «0 registrados»: "
              "los cobros fuera de MaKo (efectivo, transferencia) no aparecen: pendiente de Eva. "
-             f"Hoy hay {n_etapa(D, 'Cerrados')} leads en la etapa «Cerrados» y {n_etapa(D, 'Calificado')} en «Calificado» (lead que podía pagar y no cerró), "
-             "sin monto cargado en ninguno. Egresos, margen y beneficio neto: **pendientes de Eva**.")
+             f"Hoy hay {n_etapa(D, 'Cerrados')} leads en la etapa «Cerrados» y {n_etapa(D, 'Calificado')} en «Calificado» (lead que podía pagar y no cerró; no es venta). "
+             "Egresos, margen y beneficio neto: **pendientes de Eva**.")
     L.append("")
-    ws = [w for w in VENTANAS_TABLERO if w in D.vent]
-    cab = ["Concepto (USD)"] + [ETIQ[w] for w in ws]
-    ing = lambda k: (lambda w: n((D.op_json(w, "ingresos") or {}).get(k)))
-    rev = lambda c: (lambda w: D.tot(w, "revenue_total", c))
-    filas = [["Ventas contratadas registradas (sold)"] + [fnum(ing("sold_usd")(w), "usd") for w in ws],
-             ["Cobrado en la ventana (cash, incluye cuotas de clientes anteriores)"] + [fnum(ing("cash_cobrado_usd")(w), "usd") for w in ws],
-             ["Pendiente con vencimiento desde el inicio de la ventana (outstanding)"] + [fnum(ing("outstanding_usd")(w), "usd") for w in ws],
-             ["Clientes con primer pago en la ventana"] + [fnum(ing("clientes_con_primer_pago_en_ventana")(w)) for w in ws],
-             ["Cuotas cobradas (cantidad)"] + [fnum(rev("cuotas_cobradas")(w)) for w in ws],
-             ["Cuotas pendientes (cantidad)"] + [fnum(rev("cuotas_pendientes")(w)) for w in ws]]
-    L += tabla_md(cab, filas)
-    L += ["", "### Cobros por estado (base: vencimiento) — 28 días", ""]
-    L += tabla_md(["Estado", "Monto", "Cobrado", "Pendiente", "Pagos", "Clientes"],
-                  [[f["k"], fnum(n(f["v"].get("monto")), "usd"), fnum(n(f["v"].get("cobrado")), "usd"), fnum(n(f["v"].get("pendiente")), "usd"),
-                    fnum(n(f["v"].get("pagos"))), fnum(n(f["v"].get("clientes")))] for f in D.filas("ult28", "pagos_estado")])
-    L += ["", "### Cuentas por cobrar", ""]
-    t = D.est_t("cobranza_cliente")
-    filas = []
-    for f in (t["filas"] if t else []):
-        v_ = f["v"]
-        if (n(v_.get("pendiente")) or 0) > 0:
-            filas.append([f["k"], "ver cobros", fnum(n(v_.get("pendiente")), "usd"), fnum(n(v_.get("proxima_monto")), "usd"), fnum(n(v_.get("dias"))), "vencido" if (n(v_.get("dias")) or 0) < 0 else "por vencer"])
-    L += tabla_md(["Cliente", "Concepto", "Pendiente USD", "Próxima cuota USD", "Días al vencimiento", "Estado"], filas) if filas else ["Sin cuentas por cobrar registradas."]
-    cu = D.est_t("cobranza_urgencia")
-    if cu:
-        L += ["", "Por urgencia: " + "; ".join(f"{f['k']}: USD {fnum(n(f['v'].get('pendiente')),'usd')} ({fnum(n(f['v'].get('clientes')))} clientes)" for f in cu["filas"])]
+    if not N:
+        return L + ["Sin capa normalizada en esta corrida."]
+    F = N["finanzas"]
+    ws = [w for w in VENTANAS_TABLERO if w in F["flujo"]]
+    L += ["### 7.0 Un solo modelo de cobros: flujo de la ventana vs saldo al corte", "",
+          "**Flujo de la ventana** = cuotas cuyo *vencimiento* cae dentro de la ventana (Dashboard `revenue` y `pagos_estado`, misma fuente: cuotas cobradas + pendientes = cuotas de la ventana). "
+          "**Saldo al corte** = lo que hoy está pendiente de cobro, sin importar cuándo venció; es un stock y no pertenece a ninguna ventana (ver la tabla siguiente). "
+          "Los dos se muestran separados para que ninguna tabla mezcle universos.", ""]
+    fl = lambda k: [fnum(F["flujo"][w][k], "usd") for w in ws]
+    fc = lambda k: [fnum(F["flujo"][w][k]) for w in ws]
+    filas = [["Monto programado de cuotas de la ventana"] + fl("monto_programado"),
+             ["…cobrado (de esas cuotas)"] + fl("cobrado_de_cuotas_de_la_ventana"),
+             ["…pendiente (de esas cuotas)"] + fl("pendiente_de_cuotas_de_la_ventana"),
+             ["Cuotas de la ventana (cantidad)"] + fc("cuotas_en_ventana"),
+             ["…cobradas"] + fc("cuotas_cobradas_dashboard"),
+             ["…pendientes"] + fc("cuotas_pendientes_dashboard"),
+             ["Cobrado por *fecha de pago* en la ventana (cash; incluye cuotas de meses anteriores)"] + fl("cobrado_por_fecha_de_pago"),
+             ["Ventas contratadas registradas en MaKo (sold)"] + fl("vendido_registrado"),
+             ["Clientes con primer pago en la ventana"] + fc("primeros_pagos")]
+    L += tabla_md(["Concepto (USD)"] + [ETIQ[w] for w in ws], filas)
+    L += ["", "*Cobrado de las cuotas de la ventana* (por vencimiento) y *cobrado por fecha de pago* (cash) responden preguntas distintas y no tienen por qué coincidir.", ""]
+    st = F["stock"]
+    L += ["### Saldo pendiente al corte (stock, no depende de la ventana)", ""]
+    L += tabla_md(["Concepto", "Valor"], [["Saldo pendiente total (`cobranza_urgencia`)", fnum(st["pendiente_total"], "usd")],
+                                        ["Suma de saldos por cliente (`cobranza_cliente`)", fnum(st["por_cliente_pendiente"], "usd")],
+                                        ["Clientes con saldo", fnum(st["clientes_con_saldo"])]] +
+                  [[f"…{k}", f"{fnum(v_['pendiente'], 'usd')} ({fnum(v_['clientes'])} clientes)"] for k, v_ in st["por_urgencia"].items()])
+    ref = [F["flujo"][w]["referencia_mako_outstanding_sin_tope"] for w in ws]
+    L += ["", "**Referencia de MaKo, no usar como pendiente de la ventana:** `ingresos.outstanding_usd` cuenta lo pendiente con vencimiento *desde el inicio de la ventana y sin tope hacia adelante*. "
+          "Por eso repite el mismo valor en ventanas distintas e incluso en ventanas sin cuotas: " + "; ".join(f"{ETIQ[w]}: {fnum(r_, 'usd')}" for w, r_ in zip(ws, ref)) + ".", ""]
+    L += ["### Cobros por estado de cuota (base: vencimiento) — universo: cuotas con vencimiento en la ventana", ""]
+    for w in ("ult28", "ult90"):
+        if w not in D.vent or not D.filas(w, "pagos_estado"):
+            continue
+        filas = [[f["k"], fnum(n(f["v"].get("monto")), "usd"), fnum(n(f["v"].get("cobrado")), "usd"), fnum(n(f["v"].get("pendiente")), "usd"),
+                  fnum(n(f["v"].get("pagos"))), fnum(n(f["v"].get("clientes")))] for f in D.filas(w, "pagos_estado")]
+        flw = F["flujo"][w]
+        filas.append(["**Total de la ventana**", fnum(flw["monto_programado"], "usd"), fnum(flw["cobrado_de_cuotas_de_la_ventana"], "usd"),
+                      fnum(flw["pendiente_de_cuotas_de_la_ventana"], "usd"), fnum(flw["cuotas_en_ventana"]), "—"])
+        L += [f"**{ETIQ[w]}** ({D.vent[w][0]} a {D.vent[w][1]})", ""] + tabla_md(["Estado", "Monto", "Cobrado", "Pendiente", "Cuotas", "Clientes"], filas) + [""]
+    L += bloque_vencimientos(D)
     mrr = D.est_t("suscripciones")
-    mj = D.est_json("mrr")
     L += ["", f"**Recurrencia (MRR):** {fnum(n((mrr or {}).get('tot', {}).get('mrr')), 'usd')} USD con {fnum(n((mrr or {}).get('tot', {}).get('activas')))} suscripciones activas registradas en MaKo. "
           "Una instalación pagada por adelantado de varios meses no cuenta como MRR."]
-    L += bloque_vencimientos(D)
-    L += ["", "**Sin dato (pedir a Eva):** gastos totales, comisiones, equipo, software, edición, procesamiento de pagos, devoluciones, margen de contribución, "
+    L += ["", "**CAC, ROAS y close rate reales: no calculables** (rechazados) hasta contar con los registros de ventas y cobros reales de Eva. "
+          "`ingresos` de MaKo trae meta_gasto/CAC/ROAS calculados sobre un subconjunto de filas: no se usan.",
+          "**Sin dato (pedir a Eva):** gastos totales, comisiones, equipo, software, edición, procesamiento de pagos, devoluciones, margen de contribución, "
           "beneficio neto, CAC completo, tipo de cambio ARS/USD, movimientos entre socios, renovaciones, mantenimiento y upsells.",
           "**Sin dato (sin fuente):** costos directos de entrega, tiempo de recuperación del CAC."]
     return L
@@ -1321,6 +1424,10 @@ def bloque_clientes(D):
              ["clientes", "inversion", "consultas", "costo_consulta", "calificados", "contactos_humanos"], "Resultados por cliente (consultas y calificados)")
     L += tab("cartera_contacto", ["Último contacto", "Clientes", "Con atención"], ["clientes", "atencion"], "Antigüedad desde el último contacto con el cliente")
     L += tab("cartera_senal", ["Señal", "Clientes", "Con atención", "Sesiones"], ["clientes", "atencion", "sesiones"], "Señal de salud de la cartera")
+    cart = (D.est_t("cartera_estado") or {}).get("tot", {}).get("clientes")
+    entr = (D.est_t("entrega_etapa") or {}).get("tot", {}).get("clientes")
+    L += [f"**Conciliación cartera ↔ entrega (calculada en esta corrida):** {fnum(n(cart))} clientes en la cartera y {fnum(n(entr))} registros de entrega. "
+          + ("Coinciden." if n(cart) is not None and n(cart) == n(entr) else "No coinciden y MaKo anonimiza los nombres, así que no hay clave común para explicar la diferencia: Joan debe pasar la equivalencia cliente ↔ registro de entrega."), ""]
     L += ["No disponible en MaKo: campañas activas/pausadas por cliente, tiempo desde pago hasta activación, costo por lead calificado normalizado a una sola moneda, "
           "leads contactados vs. pendientes (solo «contactos humanos»), tasaciones, captaciones y ventas del cliente, próximos vencimientos y renovaciones/cancelaciones "
           "(solo el estado «Baja»/«Pausado»). Se pide al responsable de entrega.", ""]
@@ -1334,7 +1441,7 @@ def bloque_alertas(D, MET, hoy, correcciones):
     # 1. cinco cambios
     cand = []
     # No se rankean: cohortes por alta que aún no maduraron, stocks y datos de otra unidad de negocio
-    EXCL = {"gasto_p2p", "gasto_cuenta", "asist_alta", "calif_alta", "cierres_alta", "conv_asist", "conv_calif", "conv_agenda", "pendiente"}
+    EXCL = {"gasto_p2p", "gasto_cuenta", "asist_alta", "calif_alta", "etapa_calificado_alta", "conv_asist", "conv_calif", "conv_agenda", "pendiente"}
     for m_ in METRICAS:
         if m_["clave"] in EXCL:
             continue
@@ -1374,7 +1481,7 @@ def bloque_alertas(D, MET, hoy, correcciones):
     # 2. pérdida de volumen
     L += ["", "### Etapas con mayor pérdida de volumen (28 días, por alta; cohortes recientes inmaduras)", ""]
     etapas = [("Leads → agenda", "leads", "agendas"), ("Agenda → asistieron", "agendas", "asistencias"),
-              ("Asistieron → calificados", "asistencias", "calificados"), ("Calificados → cierres", "calificados", "cierres")]
+              ("Asistieron → calificados", "asistencias", "calificados")]
     pasos = []
     for nom, a, b in etapas:
         na, nb = D.tot("ult28", "crm_total", a), D.tot("ult28", "crm_total", b)
@@ -1382,6 +1489,8 @@ def bloque_alertas(D, MET, hoy, correcciones):
             pasos.append((na - nb, nom, na, nb))
     pasos.sort(key=lambda x: -x[0])
     L += tabla_md(["Paso", "Entran", "Pasan", "Pérdida", "% perdido"], [[nom, fnum(na), fnum(nb), fnum(p), fnum(div(p, na, 100), "pct") if na >= 3 else "base<3"] for p, nom, na, nb in pasos])
+    L += ["", "**Calificados → venta cerrada: no calculable.** Venta cerrada exige al menos un pago efectivo y los cobros reales los carga Eva; la etapa «Calificado» de MaKo no es una venta, "
+          "así que no se informa ninguna «pérdida» entre calificados y cierres (aparecería como 100% sin que sea un dato real). Ver la separación entre descalificación y pérdida de calificados en la sección 5."]
     pr, rr, ns, sm = (rep(D, "ult28", "t", k) for k in ("j1_programadas", "j1_realizadas", "j1_noshow", "j1_sin_marcar"))
     L += ["", f"Por fecha de reunión (28 días): {fnum(pr)} programadas → {fnum(rr)} realizadas, {fnum(ns)} no-show, {fnum(sm)} sin marcar "
           f"(cobertura de marcado {fnum(div(suma([rr, ns]), pr, 100), 'pct')}). La pérdida real entre «sin marcar» y asistencia no se puede saber."]
@@ -1675,29 +1784,18 @@ def bloque_reuniones(D, MET, hoy):
              "MaKo no registra eventos de reprogramación (ver más abajo).")
     L.append("")
     ws = [w for w in VENTANAS_TABLERO if w in D.vent]
+    N = getattr(D, "norm", None)
+    cobv = (N or {}).get("reuniones", {}).get("ventanas", {})
     for reun in ("R1", "R2"):
         filas = []
         for w in ws:
             d, h = (x.isoformat() for x in D.vent[w])
             sel = [x for x in D.reuniones if x["reunion"] == reun and d <= (x["fecha"] or "") <= h]
             c = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
-            filas.append([ETIQ[w], f"{d} a {h}", len(sel)] + [c[e] for e in ESTADOS_REUNION])
-        L += [f"### {reun}", ""] + tabla_md(["Ventana", "Fechas", "Total"] + ESTADOS_REUNION, filas) + [""]
-    # contraste con metricas_negocio
-    filas = []
-    for w in ("ayer", "ult7", "ult7_previos", "ult28", "ult28_previos", "mes_actual"):
-        if w not in D.vent:
-            continue
-        d, h = (x.isoformat() for x in D.vent[w])
-        sel = [x for x in D.reuniones if x["reunion"] == "R1" and d <= (x["fecha"] or "") <= h]
-        cal = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
-        prog = rep(D, w, "t", "j1_programadas")
-        fut = cal["Agendada (futura)"]
-        reales = [("programadas", len(sel) - cal["Cancelada"], prog), ("realizadas", cal["Asistió"], rep(D, w, "t", "j1_realizadas")),
-                  ("no-show", cal["No vino"], rep(D, w, "t", "j1_noshow")), ("sin marcar", cal["Sin marcar"], rep(D, w, "t", "j1_sin_marcar"))]
-        for nom, a, b in reales:
-            filas.append([ETIQ[w], nom, a, fnum(b), "coincide" if b is not None and a == b else ("DIFIERE" if b is not None else "sin dato")])
-    L += ["### Contraste: calendario vs `metricas_negocio` (R1)", ""] + tabla_md(["Ventana", "Concepto", "Calendario", "metricas_negocio", "Estado"], filas)
+            filas.append([ETIQ[w], f"{d} a {h}", cobv.get(w, "sin dato"), len(sel)] + [c[e] for e in ESTADOS_REUNION])
+        L += [f"### {reun} (calendario del CRM)", ""] + tabla_md(["Ventana", "Fechas", "Cobertura del calendario", "Total"] + ESTADOS_REUNION, filas) + [""]
+    if N:
+        L += bloque_calendario(D, N)
     # detalle 7 días
     d7, h7 = (x.isoformat() for x in D.vent["ult7"])
     sel = [x for x in D.reuniones if d7 <= (x["fecha"] or "") <= h7]
@@ -1734,39 +1832,86 @@ def bloque_reuniones(D, MET, hoy):
     return L
 
 
-# ---------------------------------------------------------------- trazabilidad
+# ---------------------------------------------------------------- trazabilidad (única, sobre la capa normalizada)
+def corto(x):
+    x = str(x) if x is not None else ""
+    return "—" if not x else ("…" + x[-6:] if len(x) > 8 else x)
+
+
 def bloque_trazabilidad(D, MET, hoy):
-    L = ["", "## 6.1 Trazabilidad por lead", ""]
-    L.append("Cadena: anuncio → visitante → prospecto → reserva → asistencia → calificación → oferta → aceptación → cobro. "
-             "Cada fila trae los identificadores que MaKo expone. **Eslabones que MaKo no entrega** quedan «sin dato»: "
-             "visitante (las visitas son anónimas y no se vinculan al lead), Booking UID de Cal.com, oferta y aceptación explícitas. "
-             "La atribución al anuncio es la que MaKo registra en el lead (`anuncio_de_origen`); no se atribuyen ventas ni cobros por inferencia.")
-    L.append("")
-    filas, cnt = [], {}
-    for i, fi in sorted(D.fichas.items(), key=lambda kv: kv[1].get("fecha_j1") or "", reverse=True):
-        if fi.get("error"):
-            continue
-        tipo, cal_ = calidad_atribucion(fi)
-        cnt[tipo] = cnt.get(tipo, 0) + 1
-        asis = {True: "asistió", False: "no vino", None: "sin marcar / sin reunión"}.get(fi.get("asistio_j1"))
-        acept = "sin dato"
-        if fi.get("estado") == "ganado":
-            acept = "estado ganado" + ("" if fi.get("monto_cierre_usd") else " (sin monto)")
-        filas.append([i, fi.get("anuncio_id") or "sin dato", fi.get("campana_id") or (fi.get("origen") if str(fi.get("origen") or "").isdigit() else "sin dato"),
-                      "sin dato", fi.get("fecha_agenda") or "sin dato", "sin dato", fi.get("fecha_j1") or "sin dato", asis,
-                      {True: "sí", False: "no", None: "pendiente"}.get(fi.get("calificado")), "sin dato", acept,
-                      fnum(n(fi.get("monto_cierre_usd")), "usd") if fi.get("monto_cierre_usd") else "sin dato", tipo])
-    L += tabla_md(["Lead", "Anuncio (id)", "Campaña (id)", "Visitante", "Agenda (fecha)", "Booking UID", "R1 (fecha)", "Asistencia", "Calificado",
-                   "Oferta", "Aceptación", "Cobrado USD", "Tipo de atribución"], filas)
-    L += ["", "Resumen de la calidad de atribución: " + "; ".join(f"{k}: {v}" for k, v in sorted(cnt.items(), key=lambda kv: -kv[1])) + ".",
-          "Escala: **Media** = MaKo guarda anuncio y campaña del lead (último contacto declarado, sin Booking UID); **Baja** = solo campaña; "
-          "**Sin atribución** = Cal.com directo, landing sin identificador, carga manual o directo."]
+    N = getattr(D, "norm", None)
+    L = ["", "## 6.2 Trazabilidad por lead (tabla única: visitante, UTM, anuncio declarado, VSL, reserva, asistencia, calificación)", ""]
+    if not N:
+        return L + ["Sin capa normalizada en esta corrida."]
+    L += ["Cada lead aparece una sola vez y todas las secciones leen esta misma tabla (`trazabilidad-AAAA-MM-DD.csv` tiene el detalle completo con IDs enteros). "
+          "**MaKo no expone el identificador del visitante** (solo informa si hay un visitante vinculado y sus eventos), ni el Booking UID, ni distingue autoplay por lead. "
+          "La atribución declarada es el anuncio que MaKo guarda en la ficha del lead (último contacto declarado); las UTM salen de las páginas vistas del historial del visitante. "
+          "Una diferencia entre ambas **no se asume error**: puede ser multi-toque (el lead vio más de un anuncio) o un cambio posterior de la ficha.", ""]
+    ws = [w for w in ("ult7", "ult28", "ult90") if w in D.vent]
+    cols = {w: leads_ventana(N, D, w) for w in ws}
+    cnt = lambda w, f: sum(1 for x in cols[w] if f(x))
+    cobertura = [
+        ("Leads con alta en la ventana (día Argentina)", lambda x: True),
+        ("Con anuncio declarado en la ficha", lambda x: bool(x["anuncio_declarado"])),
+        ("Con visitante vinculado (historial disponible)", lambda x: x["visitante_vinculado"] == "sí"),
+        ("…con UTM de anuncio en los eventos leídos", lambda x: bool(x["utm_ultima_anuncio"] or x["utm_primera_anuncio"])),
+        ("…con pageviews con fbclid pero sin UTM", lambda x: (x["pageviews_fbclid_sin_utm"] or 0) > 0),
+        ("…historial recortado por el límite de eventos", lambda x: str(x["historial_recortado"]).startswith("sí")),
+        ("…con play registrado", lambda x: (x["plays_registrados"] or 0) > 0),
+        ("Con fecha de reserva (agenda)", lambda x: bool(x["fecha_reserva"])),
+        ("Con R1 con fecha", lambda x: bool(x["fecha_r1"])),
+        ("R1 con asistencia marcada «asistió»", lambda x: x["asistencia_r1"] == "asistió"),
+        ("Calificado = sí", lambda x: x["calificado"] == "sí"),
+        ("Oferta presentada", lambda x: False),
+        ("Aceptación verificable", lambda x: False),
+        ("Pago registrado en MaKo (sin corroboración de Eva)", lambda x: (x["cobrado_registrado_usd"] or 0) > 0)]
+    filas = [[nom] + [f"{cnt(w, f)} ({pct_txt(cnt(w, f), len(cols[w]))})" if i else len(cols[w]) for w in ws] + ["no registrado en MaKo" if "Oferta" in nom or "Aceptación" in nom else ""]
+             for i, (nom, f) in enumerate(cobertura)]
+    L += ["### Cobertura de cada eslabón", ""] + tabla_md(["Eslabón"] + [ETIQ[w] for w in ws] + ["Nota"], filas)
+    # coincidencia
+    clases = ["coincide", "difiere: multi-toque", "difiere: misma campaña", "difiere: otra campaña", "sin UTM", "sin declarado", "sin visitante"]
+    L += ["", "### Declarado vs UTM (primera y última interacción)", ""]
+    L += tabla_md(["Resultado de la comparación"] + [ETIQ[w] for w in ws],
+                  [[c_] + [cnt(w, lambda x, c_=c_: x["coincidencia_clase"] == c_) for w in ws] for c_ in clases] + [["**Total**"] + [len(cols[w]) for w in ws]])
+    L += ["", "*Coincide* = el anuncio declarado es el de la última UTM. *Multi-toque* = coincide con la primera o con una visita intermedia (el lead pasó por más de un anuncio). "
+          "*Misma campaña / otra campaña* = ninguna UTM coincide con el declarado. Ninguna de estas categorías prueba que MaKo se haya equivocado."]
+    disc = N["discrepancias"]
+    if disc:
+        L += ["", f"#### Las {len(disc)} diferencias de los últimos 90 días, caso por caso (IDs abreviados: …últimos 6 dígitos)", ""]
+        L += tabla_md(["Lead", "Alta", "Declarado: campaña / anuncio", "Primera UTM: campaña / anuncio", "Última UTM: campaña / anuncio", "Anuncios distintos en UTM",
+                       "Visitas", "Tipo", "Historial recortado", "Origen"],
+                      [[d_["lead_id"], d_["alta_art"], f"{corto(d_['campana_declarada'])} / {corto(d_['anuncio_declarado'])}",
+                        f"{corto(d_['utm_primera_campana'])} / {corto(d_['utm_primera_anuncio'])}", f"{corto(d_['utm_ultima_campana'])} / {corto(d_['utm_ultima_anuncio'])}",
+                        d_["anuncios_utm_distintos"], d_["visitas"], d_["coincidencia_clase"], d_["historial_recortado"], d_["origen"] or "—"] for d_ in disc])
+        tipos = {}
+        for d_ in disc:
+            tipos[d_["coincidencia_clase"]] = tipos.get(d_["coincidencia_clase"], 0) + 1
+        rec = sum(1 for d_ in disc if str(d_["historial_recortado"]).startswith("sí"))
+        L += ["", "Patrón: " + "; ".join(f"{k}: {v_}" for k, v_ in sorted(tipos.items())) + f". Con historial recortado por el tope de eventos: {rec}. "
+              "Si el historial está recortado, el anuncio declarado puede figurar en eventos anteriores al tope de 60 que MaKo no devuelve: no se puede descartar. "
+              "Con estos datos no se puede decir cuál de los dos anuncios «causó» el lead: se muestran ambos."]
+    # tabla individual
+    L += ["", "### Tabla individual (leads con alta en los últimos 90 días; IDs abreviados)", ""]
+    filas = []
+    for x in cols.get("ult90", []):
+        filas.append([x["lead_id"], x["alta_art"], x["etapa"] or "sin dato", x["negocio"],
+                      f"{x['visitante_vinculado']} ({x['visitas'] if x['visitas'] is not None else '—'} vis.)",
+                      f"{corto(x['campana_declarada'])} / {corto(x['anuncio_declarado'])}",
+                      f"{corto(x['utm_primera_anuncio'])}", f"{corto(x['utm_ultima_anuncio'])}", x["coincidencia_clase"],
+                      x["plays_registrados"] if x["plays_registrados"] is not None else "—", fnum(x["retencion_max_pct"], "pct") if x["retencion_max_pct"] is not None else "—",
+                      x["fecha_reserva"] or "—", x["asistencia_r1"], x["calificado"],
+                      (f"{x['eventos_leidos']}/{x['eventos_tope']}" + (" recortado" if str(x["historial_recortado"]).startswith("sí") else "")) if x["eventos_leidos"] is not None else "—"])
+    L += tabla_md(["Lead", "Alta (ART)", "Etapa", "Negocio", "Visitante vinculado", "Declarado: camp./anuncio", "UTM primera (anuncio)", "UTM última (anuncio)", "Comparación",
+                   "Plays", "Retención máx.", "Reserva", "R1", "Calificado", "Eventos leídos"], filas)
+    L += ["", "Visitante (id): no expuesto por MaKo para ningún lead. Booking UID: no expuesto. Autoplay por lead: no distinguible (solo hay plays y retención máxima). "
+          "Oferta y aceptación: no se registran en MaKo."]
+    D.cadena_norm = {w: len(cols[w]) for w in ws}
     return L
 
 
 # ---------------------------------------------------------------- próximos vencimientos y clientes que requieren atención
 def bloque_vencimientos(D):
-    L = ["", "### Próximos vencimientos y cobros", ""]
+    L = ["", "### Cuentas por cobrar y próximos vencimientos (por cliente)", ""]
     t = D.est_t("cobranza_cliente")
     filas = []
     for f in (t["filas"] if t else []):
@@ -1775,7 +1920,10 @@ def bloque_vencimientos(D):
             dias = n(v_.get("dias"))
             filas.append([f["k"], fnum(n(v_.get("vendido")), "usd"), fnum(n(v_.get("cobrado_total")), "usd"), fnum(n(v_.get("pendiente")), "usd"),
                           fnum(n(v_.get("proxima_monto")), "usd"), fnum(dias), "vencido" if dias is not None and dias < 0 else "por vencer"])
+    L += ["Una sola tabla por cliente (`cobranza_cliente`): saldo pendiente al corte, sin importar la ventana. Su total coincide con el saldo pendiente de la tabla anterior.", ""]
     L += tabla_md(["Cliente", "Vendido", "Cobrado total", "Pendiente", "Próxima cuota", "Días al vencimiento", "Estado"], filas) if filas else ["Sin vencimientos registrados en MaKo."]
+    if t:
+        L += ["", f"Suma de «Pendiente» de esta tabla: USD {fnum(sum(n(f['v'].get('pendiente')) or 0 for f in t['filas']), 'usd')}."]
     cp = D.est_json("cobros_pendientes") or {}
     L += ["", f"Pasarelas: {cp.get('nota') or 'sin dato'} Los cobros en efectivo, transferencia o fuera de Stripe/Mercado Pago no pasan por MaKo: **pendiente de Eva**."]
     return L
@@ -1889,7 +2037,7 @@ GAPS6 = [
      "La cartera solo trae estado, contactos, consultas y calificados", "MaKo no lo registra", "Responsable de entrega", "Definir un registro por cliente (planilla o campos en MaKo)"),
     ("Qué significa exactamente la etapa «Cerrados» (sin pago registrado no se toma como venta)", "etapas del funnel, listado de leads", "Puede contener oportunidades abiertas", "Definición pendiente",
      "JuanFran / Joan", "Confirmar qué representa; la venta cerrada ya está definida como al menos un pago"),
-    ("Conciliar 9 clientes de la cartera (todos de Código Inmobiliario) contra 12 registros de entrega", "cartera, entrega", "Nombres anonimizados; no hay clave común", "Limitación de acceso", "Joan", "Pasar la equivalencia cliente ↔ registro de entrega"),
+    ("Conciliar los clientes de la cartera (todos de Código Inmobiliario) contra los registros de entrega", "cartera, entrega", "Nombres anonimizados; no hay clave común", "Limitación de acceso", "Joan", "Pasar la equivalencia cliente ↔ registro de entrega"),
 ]
 
 
@@ -1897,16 +2045,26 @@ def bloque_faltantes(D):
     L = ["", "## G. Datos pendientes de incorporar", ""]
     L += tabla_md(["Qué falta", "Fuentes consultadas", "Por qué no se pudo obtener", "¿MaKo no lo registra o es limitación de acceso?", "Quién puede aportarlo", "Cómo incorporarlo de forma permanente"],
                   [list(g) for g in GAPS6])
-    todas, mal = estado_fuentes(D)
-    L += ["", "### Estado de las fuentes", "", f"Consultas realizadas: {len(todas)}; con error: {len(mal)}."]
-    if mal:
-        L += tabla_md(["Ventana", "Consulta", "Error"], [[w, k, (r or {}).get("error")] for w, k, r in mal[:30]])
-    fechas = sorted({r.get("fecha_respuesta") for _, _, r in todas if isinstance(r, dict) and r.get("fecha_respuesta")})
-    if fechas:
-        L += ["", f"Respuestas de MaKo fechadas entre {fechas[0]} y {fechas[-1]}."]
-    dh = sorted({r.get("datos_hasta") for _, _, r in todas if isinstance(r, dict) and r.get("datos_hasta")})
-    if dh:
-        L += [f"Datos disponibles hasta: {dh[-1]} (Meta llega con un día de atraso)."]
+    return L
+
+
+def bloque_pendientes(D):
+    """Matriz de pendientes: resuelto / parcial / bloqueado por acceso / pendiente de datos externos."""
+    M_ = getattr(D, "pendientes", None) or []
+    L = ["", "## H. Pendientes técnicos y correcciones (matriz de estado)", "",
+         "Estados: **resuelto** (recuperado o conciliado con los datos de esta corrida) · **parcial** (se recuperó una parte) · "
+         "**bloqueado por acceso** (la operación es externa, de lectura en vivo, y no está autorizada, o no existe en la API) · "
+         "**pendiente de datos externos** (lo tiene Eva, Joan, Cal.com o Meta Ads Manager y MaKo no lo guarda). "
+         "No se modificó ninguna configuración ni se ejecutó ningún evento de prueba.", ""]
+    res = PEND.resumen(M_)
+    L += ["Resumen: " + " · ".join(f"{k}: {v_}" for k, v_ in res.items()) + ".", ""]
+    nom = {"corr": "Correcciones de la revisión", "tec": "Pendientes técnicos", "vsl": "VSL, landing y píxel"}
+    for ar in ("corr", "tec", "vsl"):
+        xs = [x for x in M_ if x["area"] == ar]
+        if xs:
+            L += [f"### {nom[ar]}", ""] + tabla_md(["Ítem", "Estado", "Evidencia", "Operación / fuente", "Quién"], [[x["item"], x["estado"], x["evidencia"], x["operacion"], x["responsable"]] for x in xs]) + [""]
+    L += ["**Operaciones externas que NO se llamaron** (requieren autorización expresa de JuanFran; leen Meta en vivo o pueden disparar eventos): " +
+          "; ".join(f"`{k}` ({v_})" for k, v_ in PEND.OPS_EXTERNAS_NO_LLAMADAS.items()) + "."]
     return L
 
 
@@ -1914,11 +2072,11 @@ def bloque_indice():
     return ["", "## Estructura del reporte", "",
             "| Entregable | Dónde está |", "|---|---|",
             "| A. Resumen ejecutivo | Sección A |",
-            "| B. Reporte por departamento | Marketing: 3 y 4 · Comercial: 5, 5.1 y 6, 6.1 · Finanzas: 7 · Entrega y clientes: 8 · Calidad de datos: 1 y 1.1 |",
+            "| B. Reporte por departamento | Marketing: 3 y 4 · Comercial: 5, 5.1 y 6, 6.1 y 6.2 · Finanzas: 7 · Entrega y clientes: 8 · Calidad de datos: 1 (1.1 a 1.4) |",
             "| C. Comparaciones temporales | Sección 2 (y por anuncio en 3) |",
-            "| D. Desglose individual | Anuncios (3), reuniones (5.1), oportunidades (6), trazabilidad (6.1), clientes y vencimientos (7 y 8) |",
+            "| D. Desglose individual | Anuncios (3), reuniones (5.1), oportunidades (6), trazabilidad por lead (6.2), clientes y vencimientos (7 y 8) |",
             "| E. Alertas e inconsistencias | Sección 9 y 1 |",
-            "| F. Datos pendientes | Sección G |",
+            "| F. Datos pendientes | Secciones G y H (matriz de estado) |",
             "| G. Datos numéricos | `datos.csv`, `kpi.csv` y `datos.json` |"]
 
 
@@ -1935,13 +2093,19 @@ def exportar_json(D, MET, hoy, ahora, S_):
         "faltantes": [dict(zip(("dato", "fuentes", "motivo", "tipo", "quien", "como"), g)) for g in GAPS6],
         "cobertura": D.cov.entradas, "conciliacion_leads": getattr(D, "conciliacion_leads", {}),
         "oportunidades_todas_las_bandas": getattr(D, "opor", []), "cohortes_alta": getattr(D, "cohortes", []),
-        "landing_vsl": getattr(D, "landing", {}), "cadena_trazabilidad": {w: {**c, "eslabones": [list(e) for e in c["eslabones"]]} for w, c in getattr(D, "cadena", {}).items()},
+        "landing_vsl": getattr(D, "landing", {}), "normalizado": {k: v_ for k, v_ in (getattr(D, "norm", None) or {}).items()},
+        "metricas_rechazadas": [list(x) for x in getattr(D, "rechazos", [])], "pendientes": getattr(D, "pendientes", []),
+        "tecnico": getattr(D, "tecnico", None),
         "tracking_derivado": {str(k): v_ for k, v_ in (getattr(D, "tracking", {}) or {}).items()},
         "clasificacion": {"confirmado_por": CL.confirmado_por, "campanas_sin_regla": CL.sin_regla},
     }
 
 
 # ----------------------------------------------------------------------------- CSV y correcciones
+# Columnas de MaKo cuyo nombre sugiere «cierre» pero cuentan la etapa «Calificado» (clave interna `ganado`): no son ventas.
+RENOMBRE_COL = {"cierres": "etapa_calificado_no_es_venta", "ganados": "etapa_calificado_no_es_venta"}
+
+
 def filas_csv(D, MET):
     rows = []
     for w, (d, h) in D.vent.items():
@@ -1954,15 +2118,15 @@ def filas_csv(D, MET):
         for sid, t in ops.items():
             if isinstance(t, dict) and t.get("ok") and "cols" in t:
                 for c, vv in t["tot"].items():
-                    rows.append([w, sid, "total", "(total)", c, "" if vv is None else vv, "", ""])
+                    rows.append([w, sid, "total", "(total)", RENOMBRE_COL.get(c, c), "" if vv is None else vv, "", ""])
                 for f in t["filas"]:
                     for c, vv in f["v"].items():
-                        rows.append([w, sid, "fila", f["k"], c, "" if vv is None else vv, "", ""])
+                        rows.append([w, sid, "fila", f["k"], RENOMBRE_COL.get(c, c), "" if vv is None else vv, "", ""])
     for sid, t in D.estado.items():
         if isinstance(t, dict) and t.get("ok") and "cols" in t:
             for f in t["filas"]:
                 for c, vv in f["v"].items():
-                    rows.append(["estado", sid, "fila", f["k"], c, "" if vv is None else vv, "", ""])
+                    rows.append(["estado", sid, "fila", f["k"], RENOMBRE_COL.get(c, c), "" if vv is None else vv, "", ""])
     for iso, x in sorted(serie_dia(D).items()):
         for kk, vv in x.items():
             rows.append(["serie", "serie_dia", "fila", iso, kk, "" if vv is None else vv, "", ""])
@@ -2013,7 +2177,7 @@ def correcciones_vs_previo(ruta_previo, rows_hoy):
 
 
 # ----------------------------------------------------------------------------- principal
-VERSION = "4.0-a1"
+VERSION = "4.0-a2"
 
 
 def bloque_cobertura(D):
@@ -2122,6 +2286,93 @@ def bloque_landing_v4(D):
     return L
 
 
+def bloque_vsl_permanente(D, N):
+    """4.0 Reproducción voluntaria del VSL en la landing de producción: indicador permanente del reporte."""
+    L = ["", "### 4.0 VSL: reproducción voluntaria (indicador permanente)", "",
+         "**Indicador principal = play propio ÷ visitantes elegibles** de la landing de producción (CI). *Play propio* = la persona apretó play; "
+         "*autoplay* = el video arrancó solo y no se cuenta como interés. La retención se informa **por minuto absoluto** (los videos duran distinto) y **sobre quienes dieron play propio**; "
+         "la retención de «todos» incluye autoplay y se muestra aparte. El play rate global de MaKo es solo un indicador técnico secundario (no filtra por landing). "
+         "No se calcula ninguna conversión individual visitante → agenda: no hay vínculo individual.", ""]
+    pv_all = (getattr(D, "landing", None) or {}).get("por_ventana") or {}
+    ws = [w for w in ("ayer", "ult7", "ult28", "mes_actual", "ult90") if w in pv_all and (pv_all[w].get("videos") is not None)]
+    if not ws:
+        return L + ["No se pudo medir el VSL por ventana en esta corrida."]
+    segs = (getattr(D, "landing", None) or {}).get("segmentos") or []
+    seg_por_video = {s_.get("video_id"): s_ for s_ in segs}
+    filas_p, filas_r = [], []
+    for w in ws:
+        pv = pv_all[w]
+        vis = pv.get("visitantes")
+        for vd in pv["videos"]:
+            td, dp = vd["todos"], vd["dieron_play"]
+            arr, pro = n(td.get("arrancaron")), n(dp.get("arrancaron"))
+            if not arr:
+                continue
+            aut = None if pro is None else arr - pro
+            sg = seg_por_video.get(vd.get("video_id")) or {}
+            filas_p.append([ETIQ[w], recortar(vd.get("titulo") or "sin título", 34), vd.get("video_id"), fnum(vd.get("duracion_s"), "d1"),
+                            fnum(vis), fnum(arr), fnum(pro), pct_txt(pro, vis), fnum(aut), pct_txt(aut, arr),
+                            fnum(n(td.get("medidos"))), pct_txt(td.get("medidos"), arr), fnum(n(dp.get("medidos"))), pct_txt(dp.get("medidos"), pro),
+                            sg.get("desde") or "sin dato", "no comprobada"])
+            pm_t, pm_d = td.get("por_minuto") or {}, dp.get("por_minuto") or {}
+            filas_r.append([ETIQ[w], recortar(vd.get("titulo") or "sin título", 30), "play propio"] + [fnum(pm_d.get(m), "pct") for m in (1, 2, 3, 5)] + [fnum(dp.get("p50"), "pct"), fnum(dp.get("p100"), "pct")])
+            filas_r.append([ETIQ[w], recortar(vd.get("titulo") or "sin título", 30), "todos (con autoplay)"] + [fnum(pm_t.get(m), "pct") for m in (1, 2, 3, 5)] + [fnum(td.get("p50"), "pct"), fnum(td.get("p100"), "pct")])
+    L += tabla_md(["Ventana", "Video", "ID de video", "Duración (s)", "Visitantes elegibles (landing CI)", "Inicios (todos)", "Play propio", "Play propio ÷ visitantes",
+                   "Autoplay", "% de inicios que son autoplay", "Medidos (todos)", "Cobertura de medición (todos)", "Medidos (play propio)",
+                   "Cobertura de medición (play propio)", "Primer día con plays del video (observado)", "Fecha de publicación verificada"], filas_p)
+    L += ["", "Retención por minuto absoluto (% de las personas medidas que siguen viendo en ese minuto):", ""]
+    L += tabla_md(["Ventana", "Video", "Población", "Minuto 1", "Minuto 2", "Minuto 3", "Minuto 5", "Llegó al 50%", "Llegó al final"], filas_r)
+    L += ["", "**Cómo leerlo.** *Visitantes elegibles* = visitantes únicos de la página de producción en la ventana (Dashboard filtrado por página); una persona puede ver más de un video, "
+          "así que con varios videos en la misma ventana el cociente por video es parcial. *Cobertura de medición* = personas con avance medido ÷ personas que arrancaron: "
+          "si es baja, la retención describe solo a quienes se pudieron medir. *Primer día con plays* es la fecha observada del cambio de video en los datos; "
+          "la **fecha de publicación verificada no está disponible** (MaKo no la expone y no la inventamos).", ""]
+    L += ["**Qué métricas del reporte filtran por landing de producción y cuáles no:**", ""]
+    L += tabla_md(["Métrica", "¿Filtra por landing de producción?", "Dónde"], [
+        ["Visitas y visitantes únicos (Dashboard)", "Sí: filtro por página", "4.0, 4.1 y tablas por página"],
+        ["Retención por video / por minuto (`retencion_landing`)", "Sí: parámetro `url`", "4.0 y 4.1"],
+        ["Reproducciones, personas y espectadores por video (Dashboard `vsl`)", "Sí: filtro por página", "Sección 4"],
+        ["Scroll y clics por página", "Sí: filtro por página", "Sección 4"],
+        ["Comportamiento histórico (`comportamiento_landing`)", "Sí por URL, pero toda la historia: no se corta por fecha", "4.1"],
+        ["Play rate global (`serie_vsl`, tablero)", "**No**: incluye todas las páginas (producción, pruebas, otras); indicador técnico secundario", "Sección 2"]])
+    return L
+
+
+def bloque_pixel(D):
+    T = getattr(D, "tecnico", None) or {}
+    px = T.get("pixel") or {}
+    L = ["", "### 4.3 Píxel de MaKo: versión instalada vs vigente (qué cambia y qué verificar)", ""]
+    if not px:
+        return L + ["Sin lectura del estado del píxel en esta corrida."]
+    L += [f"Versión instalada: **{px.get('instalada')}** · vigente: **{px.get('actual')}** · `codigo_viejo` según MaKo: {px.get('codigo_viejo_segun_mako')} · "
+          f"recibió datos en los últimos días: {px.get('recibio_en_ultimos_dias')} · última visita registrada: {str(px.get('ultima_visita'))[:19]}.", ""]
+    nov = px.get("novedades")
+    if nov:
+        L += ["Mejoras que MaKo informa entre la versión instalada y la vigente (`novedades_pixel`, solo lectura):", ""]
+        L += [f"- {x if isinstance(x, str) else json.dumps(x, ensure_ascii=False)[:220]}" for x in (nov if isinstance(nov, list) else [nov])[:12]]
+    else:
+        L += [f"MaKo no devolvió el detalle de novedades ({px.get('novedades_error') or 'sin dato'})."]
+    A = getattr(D, "landing", {}) or {}
+    decl_id = ((A.get("videos_nombrados") or {}).get("vsl") or {}).get("id")
+    ids_con_plays = [sg.get("video_id") for sg in (A.get("segmentos") or []) if sg.get("video_id")]
+    otros = [i for i in ids_con_plays if i != decl_id]
+    if decl_id and otros:
+        vsl_txt = (f"el VSL declarado en MaKo (id `{decl_id}`) no es el único video con plays: también hay plays de {', '.join('`' + str(i) + '`' for i in otros)}, "
+                   "así que las medidas «del VSL declarado» pueden no incluirlos")
+    elif decl_id:
+        vsl_txt = f"el VSL declarado en MaKo (id `{decl_id}`) es el único video con plays en el historial leído"
+    else:
+        vsl_txt = "no hay un VSL declarado en MaKo para comparar contra los videos con plays"
+    L += ["", "**Implicancias para este reporte:** (1) con un píxel anterior a la versión vigente, las mediciones de video, formularios y compras pueden tener menos cobertura que las que MaKo "
+          f"ya puede captar con la versión nueva; (2) {vsl_txt}; "
+          "(3) no hay registro de cuándo se instaló cada versión, de modo que no se puede cortar un período «antes/después».", "",
+          "**A verificar con el responsable técnico (este reporte no modifica ninguna configuración):**", "",
+          "1. Si la versión instalada es la esperada en la landing de producción y en la página de gracias.",
+          "2. Si el VSL declarado en MaKo debe actualizarse al video vigente.",
+          "3. Si la versión vigente agrega eventos (compra con valor, formularios con respuestas, video) que hoy no llegan.",
+          "4. Fecha real de instalación de cada versión y de publicación del video nuevo."]
+    return L
+
+
 def bloque_cadena_v4(D):
     L = ["", "### 4.2 Cadena de trazabilidad: cobertura de cada eslabón (anuncio → visitante → lead → reunión → calificación → oferta → pago)", "",
          "Origen comercial, fuente de creación del registro y atribución a anuncio son cosas distintas: Cal.com es la fuente de la reserva, no un canal de adquisición. "
@@ -2148,7 +2399,7 @@ def bloque_cadena_v4(D):
 
 
 def bloque_ingesta_v4(D, hoy):
-    L = ["", "### 8.1 Datos cargados por Eva y por Joan (fuera de MaKo)", ""]
+    L = ["", "### 7.1 Datos cargados por Eva y por Joan (fuera de MaKo)", ""]
     ing = getattr(D, "ingesta", None) or {}
     presentes = [k for k, v_ in ing.items() if v_["estado"] == "ok"]
     ausentes = [k for k, v_ in ing.items() if v_["estado"] == "ausente"]
@@ -2273,6 +2524,39 @@ def escribir_csv(ruta, cols, filas):
         wr.writerows(filas)
 
 
+def resumen_ejecutivo(D, MET, N, hoy, estado, cli, cambios):
+    """Resumen independiente: estado de los controles, números clave, lo rechazado y lo que depende de terceros."""
+    f = hoy.isoformat()
+    concs = (N or {}).get("conciliaciones", [])
+    cnt = {e: sum(1 for c in concs if c["estado"] == e) for e in ("concilia", "diferencia explicada", "NO concilia", "no verificable")}
+    rech = sorted({m for m, _, _ in getattr(D, "rechazos", [])})
+    pm = PEND.resumen(getattr(D, "pendientes", []))
+    c = (N or {}).get("consultas") or {}
+    L = [f"# Resumen ejecutivo {f} — Código Inmobiliario (extractor {VERSION})", "",
+         "Este resumen se entiende solo; el detalle y las tablas están en `reporte-" + f + ".md`.", "",
+         "## Estado de los controles", "",
+         f"- Extracción: **{estado}** · {c.get('total', 'sin dato')} consultas ({c.get('con_error', 'sin dato')} con error) · "
+         f"{D.cov.resumen()['completas']}/{D.cov.resumen()['entradas']} verificaciones de cobertura completas.",
+         f"- Conciliaciones entre secciones: {cnt['concilia']} cierran · {cnt['diferencia explicada']} con diferencia explicada · **{cnt['NO concilia']} no cierran** · {cnt['no verificable']} no verificables.",
+         "- Métricas rechazadas por no conciliar: " + (", ".join(rech) if rech else "ninguna") + ".",
+         f"- Pendientes: {pm['resuelto']} resueltos · {pm['parcial']} parciales · {pm['bloqueado por acceso']} bloqueados por acceso · {pm['pendiente de datos externos']} pendientes de datos externos.",
+         "- **No se informan** cierres reales, close rate, CAC ni ROAS: venta cerrada = al menos un pago efectivo y los cobros reales no están cargados (los carga Eva).", ""]
+    L += bloque_resumen(D, MET)[1:]
+    ws = ("ult7", "ult28")
+    vs = {w: vsl_ventana(D, w) for w in ws}
+    L += ["", "## VSL (landing de producción)", ""]
+    for w in ws:
+        x = vs[w]
+        L.append(f"- {ETIQ[w]}: " + (f"play propio {fnum(x['play_propio'])} de {fnum(x['visitantes'])} visitantes elegibles ({pct_txt(x['play_propio'], x['visitantes'])}); autoplay sin play propio {fnum(x['autoplay'])}."
+                                     if x else "sin medición en esta corrida."))
+    L += ["", "## Qué depende de terceros", "",
+          "- **Eva:** contratos, pagos reales, costos y reembolsos (plantillas listas en `plantillas/eva/`).",
+          "- **Joan:** outbound, referidos, orgánico, pre-call, equivalencia cliente ↔ registro de entrega (plantillas en `plantillas/joan/`).",
+          "- **JuanFran:** autorizar o no la lectura en vivo de Meta (estado, presupuestos, segmentación, eventos del píxel) y clasificar las campañas sin regla.",
+          "- **Responsable técnico:** versión del píxel, VSL declarado, Booking UID, vínculo del evento R2 de Cal.com.", ""]
+    return "\n".join(L) + "\n"
+
+
 def escribir_v4(out, D, MET, rows, md, hoy, ahora, estado, corr, cli):
     """Archivos diarios con fecha. Sin tokens, sin nombres, teléfonos ni emails."""
     f = hoy.isoformat()
@@ -2286,10 +2570,10 @@ def escribir_v4(out, D, MET, rows, md, hoy, ahora, estado, corr, cli):
             c = a["crm"] or {}
             filas.append([w, a["id"], a["anuncio"], a["campana_id"], a["campana"], a["conjunto"], a["neg"], "sí" if a["en_meta"] else "no",
                           "sí" if a["ambiguo"] else "no", a["gasto"], a["impr"], a["frec"], a["alcance"], a["clics"], a["vistas"], a["agenda_meta"],
-                          a["hook"], a["hold"], a["veredicto"], c.get("leads"), c.get("agendas"), c.get("asistencias"), c.get("calificados"), c.get("cierres")])
+                          a["hook"], a["hold"], a["veredicto"], c.get("leads"), c.get("agendas"), c.get("asistencias"), c.get("calificados")])
     escribir_csv(out / f"anuncios-{f}.csv", ["ventana", "ad_id", "anuncio", "campana_id", "campana", "conjunto", "negocio", "fila_en_meta", "id_ambiguo",
                  "gasto_usd", "impresiones", "frecuencia", "alcance_estimado", "clics_enlace", "visitas_landing_meta", "eventos_agenda_meta",
-                 "hook_rate_mako_pct", "hold_rate_mako_pct", "veredicto_mako", "leads_crm_registrados", "agendas_crm", "asistencias_crm", "calificados_crm", "cierres_registrados_crm"], filas)
+                 "hook_rate_mako_pct", "hold_rate_mako_pct", "veredicto_mako", "leads_crm_registrados", "agendas_crm", "asistencias_crm", "calificados_crm"], filas)
     # reuniones (con marca de posible reprogramación: mismo lead y tipo con más de una fecha)
     cuenta = {}
     for x in D.reuniones:
@@ -2308,14 +2592,30 @@ def escribir_v4(out, D, MET, rows, md, hoy, ahora, estado, corr, cli):
                 for col, val in fila["v"].items():
                     (fin_rows if k == "cobranza_cliente" else cli_rows).append([k, fila["k"], col, val, "Registrado sin corroboración", "USD según MaKo; moneda original no disponible" if col in ("inversion", "vendido", "cobrado_total", "pendiente", "proxima_monto", "deuda_vencida_usd", "costo_consulta") else ""])
     escribir_csv(out / f"clientes-{f}.csv", ["fuente", "clave_anonimizada", "campo", "valor", "disponibilidad", "nota"], cli_rows)
+    N = getattr(D, "norm", None)
     for w in [w for w in D.vent if w != "ayer_previo"]:
-        for col in ("vendido", "cobrado", "pendiente", "cierres", "cuotas_cobradas", "cuotas_pendientes"):
-            val = D.tot(w, "revenue_total", col)
-            fin_rows.append(["revenue_total", w, col, val, "Registrado sin corroboración" if val is not None else "Desconocido", "registrado en MaKo; no es la contabilidad del negocio"])
+        for col, val in ((N or {}).get("finanzas", {}).get("flujo", {}).get(w) or {}).items():
+            fin_rows.append(["modelo_unico_flujo", w, col, val, "Registrado sin corroboración" if val is not None else "Desconocido",
+                             "referencia de MaKo: no es el pendiente de la ventana" if col.startswith("referencia_") else "registrado en MaKo; no es la contabilidad del negocio"])
         for e in D.filas(w, "pagos_estado"):
             for col, val in e["v"].items():
                 fin_rows.append(["pagos_por_vencimiento", f"{w}/{e['k']}", col, val, "Registrado sin corroboración", ""])
     escribir_csv(out / f"finanzas-{f}.csv", ["fuente", "clave", "campo", "valor", "disponibilidad", "nota"], fin_rows)
+    # trazabilidad por lead (sin nombres, teléfonos ni emails), pendientes y diccionario de métricas
+    N = getattr(D, "norm", None) or {}
+    cols_t = ["lead_id", "alta_art", "alta_utc", "alta_fuente", "banda", "etapa", "etapa_key", "negocio", "categoria_atribucion", "origen", "campana_declarada",
+              "anuncio_declarado", "visitante_vinculado", "visitante_id", "visitas", "primera_visita", "ultima_visita", "eventos_leidos", "eventos_tope",
+              "historial_recortado", "cobertura_historial", "utm_primera_campana", "utm_primera_anuncio", "utm_primera_ts", "utm_ultima_campana",
+              "utm_ultima_anuncio", "utm_ultima_ts", "anuncios_utm_distintos", "pageviews_fbclid_sin_utm", "coincidencia", "coincidencia_clase",
+              "plays_registrados", "autoplay", "retencion_max_pct", "video_ids", "fecha_reserva", "booking_uid", "fecha_r1", "asistencia_r1", "calificado",
+              "cobrado_registrado_usd", "pago_registrado"]
+    escribir_csv(out / f"trazabilidad-{f}.csv", cols_t, [[x.get(c) for c in cols_t] for x in N.get("leads", [])])
+    escribir_csv(out / f"pendientes-{f}.csv", ["area", "item", "estado", "evidencia", "operacion", "responsable"],
+                 [[x[c] for c in ("area", "item", "estado", "evidencia", "operacion", "responsable")] for x in getattr(D, "pendientes", [])])
+    rech_k = {m for m, _, _ in getattr(D, "rechazos", [])}
+    escribir_csv(out / f"diccionario-{f}.csv", ["clave", "bloque", "etiqueta", "formato", "estado_hoy", "regla"],
+                 [[m_["clave"], m_["bloque"], m_["etiqueta"], m_["fmt"], "rechazada en alguna ventana" if m_["clave"] in rech_k else "vigente",
+                   "valor = numerador ÷ denominador × k cuando hay ambos; «sin dato» si falta alguno; ninguna cifra se promedia entre días"] for m_ in METRICAS])
     # cambios, calidad de datos, datos
     cambios = construir_cambios(D, corr, hoy, ahora)
     (out / f"cambios-{f}.json").write_text(json.dumps(cambios, ensure_ascii=False, indent=1), encoding="utf-8")
@@ -2326,23 +2626,28 @@ def escribir_v4(out, D, MET, rows, md, hoy, ahora, estado, corr, cli):
            "ratios_no_reproducibles": V4.verificar_ratios({k: {w: {"valor": v_[0], "numerador": v_[1], "denominador": v_[2]} for w, v_ in d.items()} for k, d in MET.items()}),
            "campanas_sin_regla": CL.sin_regla, "clasificacion_confirmada_por": CL.confirmado_por, "alertas_internas": (D.validacion or {}).get("alertas", []),
            "disponibilidad_estados": DISPONIBILIDAD, "universo_leads": D.universo_meta,
+           "control_reporte": getattr(D, "control", None),
+           "consultas": N.get("consultas"), "conciliaciones": N.get("conciliaciones"), "metricas_rechazadas": [list(x) for x in getattr(D, "rechazos", [])],
+           "bordes_utc_art": N.get("bordes_utc_art"), "reuniones_cobertura": N.get("reuniones"), "pendientes_resumen": PEND.resumen(getattr(D, "pendientes", [])),
            "faltantes_dependen_de_terceros": [dict(zip(("dato", "fuentes", "motivo", "tipo", "quien", "como"), g)) for g in GAPS6]}
     (out / f"calidad-datos-{f}.json").write_text(json.dumps(cal, ensure_ascii=False, indent=1, default=str), encoding="utf-8")
     (out / f"datos-{f}.json").write_text((out / "datos.json").read_text(encoding="utf-8"), encoding="utf-8")
-    # resumen corto
-    L = [f"# Resumen {f} (extractor {VERSION})", "", f"- Extracción: **{estado}** · {cli.llamadas} consultas · {D.cov.resumen()['completas']}/{D.cov.resumen()['entradas']} verificaciones de cobertura completas.",
-         f"- Cambios retroactivos respecto del reporte anterior: {cambios.get('cantidad', 'sin reporte anterior')}."]
-    L += bloque_resumen(D, MET)[2:]
-    (out / f"resumen-{f}.md").write_text("\n".join(L) + "\n", encoding="utf-8")
+    # resumen ejecutivo independiente (se entiende sin abrir el reporte)
+    (out / f"resumen-{f}.md").write_text(resumen_ejecutivo(D, MET, N, hoy, estado, cli, cambios), encoding="utf-8")
     man = {"extractor": VERSION, "fecha_corte": f, "generado": ahora.isoformat(), "zona_horaria": "America/Argentina/Buenos_Aires",
            "estado_extraccion": estado, "llamadas": cli.llamadas, "cobertura": D.cov.resumen(),
            "errores": [x for x in D.registro if not x.get("ok")], "consultas_truncadas_sin_recuperar": cal["consultas_truncadas_sin_recuperar"],
+           "control_reporte_ok": (getattr(D, "control", None) or {}).get("ok"),
+           "consultas": N.get("consultas"), "metricas_rechazadas": sorted({m for m, _, _ in getattr(D, "rechazos", [])}),
+           "conciliaciones": {e: sum(1 for c in N.get("conciliaciones", []) if c["estado"] == e) for e in ("concilia", "diferencia explicada", "NO concilia", "no verificable")},
+           "pendientes": PEND.resumen(getattr(D, "pendientes", [])),
            "fuentes_consultadas": sorted({x.get("op") or x["etq"].split("|")[0] for x in D.registro}),
            "archivos_generados": [], "notas": D.notas}
     return man
 
 
-ARCHIVOS_V4 = ["reporte", "resumen", "kpi", "anuncios", "oportunidades", "reuniones", "clientes", "finanzas", "calidad-datos", "datos", "cambios", "manifest"]
+ARCHIVOS_V4 = ["reporte", "resumen", "kpi", "anuncios", "oportunidades", "reuniones", "clientes", "finanzas", "trazabilidad", "pendientes", "diccionario",
+               "calidad-datos", "datos", "cambios", "manifest"]
 
 
 def superadas(D):
@@ -2372,36 +2677,191 @@ def estado_extraccion(D):
     return "completa"
 
 
+# ============================================================================= V4-a2: bloques sobre la capa normalizada (mako_norm)
+def leads_ventana(N, D, w):
+    d, h = (x.isoformat() for x in D.vent[w])
+    return [f for f in N["leads"] if d <= f["alta_art"] <= h]
+
+
+def bloque_salidas(D, N):
+    """Descalificación comercial ≠ pérdida de una oportunidad ya calificada. Sin tasas de cierre."""
+    if not N:
+        return []
+    L = ["", "### Salidas del funnel: descalificación comercial vs pérdida de oportunidades ya calificadas (por fecha de alta, hora Argentina)", "",
+         "«Descalificado» = el lead no cumplía las condiciones comerciales. «Perdida de calificado» = el lead tenía la marca de calificación y hoy está en «Seguimientos» "
+         "o «No responde». «Calificado sigue abierto» = hoy en «Calificado» o «Cerrados». Ninguna de estas categorías es una venta ni un cierre: "
+         "venta cerrada = al menos un pago efectivo, y los cobros reales los carga Eva.", ""]
+    ws = [w for w in ("ult7", "ult28", "mes_actual", "ult90") if w in D.vent]
+    cols = {w: leads_ventana(N, D, w) for w in ws}
+    defs = [
+        ("Leads de la ventana", lambda x: True),
+        ("Con marca de calificación comercial (calificado = sí)", lambda x: x["calificado"] == "sí"),
+        ("…y siguen abiertos en «Calificado» o «Cerrados»", lambda x: x["calificado"] == "sí" and x["etapa_key"] in ("ganado", "st1")),
+        ("…y hoy están en «Seguimientos» o «No responde» (pérdida de calificado)", lambda x: x["calificado"] == "sí" and x["etapa_key"] in ("perdido", "noresp")),
+        ("…y hoy figuran «Descalificado» (contradicción a revisar en el CRM)", lambda x: x["calificado"] == "sí" and x["etapa_key"] == "descal"),
+        ("…y están en otras etapas (lead entrante, Pre R1, seguimiento de largo plazo, reprogramar, R2 agendada)", lambda x: x["calificado"] == "sí" and x["etapa_key"] not in ("ganado", "st1", "perdido", "noresp", "descal")),
+        ("…y tienen un pago registrado en MaKo (sin corroboración de Eva)", lambda x: x["calificado"] == "sí" and (x["cobrado_registrado_usd"] or 0) > 0),
+        ("Descalificados comerciales (etapa «Descalificado», sin marca de calificación)", lambda x: x["etapa_key"] == "descal" and x["calificado"] != "sí"),
+        ("Sin calificación todavía (pendiente de marcar)", lambda x: x["calificado"] == "pendiente"),
+    ]
+    filas = [[nom] + [sum(1 for x in cols[w] if f(x)) for w in ws] for nom, f in defs]
+    L += tabla_md(["Concepto"] + [ETIQ[w] for w in ws], filas)
+    L += ["", "Las cuatro filas «…y» suman la fila de calificación comercial. **Reserva:** que «Seguimientos» sea una pérdida está sin confirmar por Joan (el nombre sugiere seguimiento, no pérdida); "
+          "se muestra como «hoy en Seguimientos o No responde», no como pérdida definitiva.",
+          "", "**Ventas cerradas confirmadas: no verificables** hasta incorporar los cobros de Eva. Por eso no se informa ninguna tasa «calificados → venta» "
+          "ni una «pérdida» expresada como porcentaje de los calificados.", ""]
+    return L
+
+
+def estado_conc_txt(c):
+    return {"concilia": "concilia", "diferencia explicada": "diferencia explicada", "NO concilia": "**NO concilia → métrica rechazada**",
+            "no verificable": "no verificable"}[c["estado"]]
+
+
+def bloque_conciliaciones(D, N):
+    L = ["", "### 1.4 Conciliaciones entre secciones (identidades que deben cerrar)", "",
+         "Cada celda es el residuo de una identidad (obtenido − esperado): **ok** = cierra; **Δ** = no cierra y la métrica afectada queda **rechazada** (sin valor) en esa ventana; "
+         "**explicada** = hay una diferencia con causa documentada. Todas las secciones leen la misma capa de datos normalizados.", ""]
+    ws = [w for w in VENTANAS_TABLERO if w in D.vent]
+    fam = {}
+    for c in N["conciliaciones"]:
+        w = next((x for x in sorted(ws, key=len, reverse=True) if c["id"].endswith("_" + x)), None)
+        t = c["titulo"][: c["titulo"].rindex(" (")] if w and " (" in c["titulo"] else c["titulo"]
+        fam.setdefault(t, {})[w or "global"] = c
+    def celda_c(c):
+        if c is None:
+            return "—"
+        f_ = "usd" if c.get("unidad") == "usd" else "n"
+        if c["estado"] == "concilia":
+            return "ok"
+        if c["estado"] == "no verificable":
+            return "s/d"
+        d_ = fnum(c["residuo"], f_)
+        return ("explicada " if c["estado"] == "diferencia explicada" else "**Δ ") + d_ + ("" if c["estado"] == "diferencia explicada" else "**")
+    filas = [[t] + [celda_c(x.get(w)) for w in ws] + [celda_c(x.get("global"))] for t, x in fam.items()]
+    L += tabla_md(["Identidad"] + [ETIQ[w] for w in ws] + ["Global"], filas)
+    malas = [c for c in N["conciliaciones"] if c["estado"] in ("NO concilia", "diferencia explicada")]
+    if malas:
+        L += ["", "Detalle de las identidades que no cierran o cierran con diferencia explicada:", ""]
+        filas = []
+        for c in malas:
+            f_ = "usd" if c.get("unidad") == "usd" else "n"
+            partes = "; ".join(f"{k}: {fnum(n(v_), f_) if v_ is not None else 'sin dato'}" for k, v_ in c["partes"])
+            filas.append([c["titulo"], partes, fnum(n(c["esperado"]), f_), fnum(n(c["obtenido"]), f_), fnum(n(c["residuo"]), f_), estado_conc_txt(c), c["nota"] or ""])
+        L += tabla_md(["Identidad", "Partes", "Esperado", "Obtenido", "Residuo", "Estado", "Nota"], filas)
+    rech = N["rechazadas"]
+    if rech:
+        L += ["", "**Métricas rechazadas por no conciliar:** " + "; ".join(f"{k} ({v_[0]})" for k, v_ in rech.items())]
+    else:
+        L += ["", "Ninguna métrica rechazada: todas las identidades verificables cierran o tienen la diferencia explicada."]
+    return L
+
+
 def bloque_conciliacion_leads(D):
+    N = D.norm
     ws = [w for w in ("ayer", "ult7", "ult28", "mes_actual", "ult90") if w in D.vent]
-    cs = {w: V4.conciliar_leads(D, w, CL) for w in ws}
-    cs = {w: c for w, c in cs.items() if c}
-    D.conciliacion_leads = cs
-    if not cs:
-        return ["", "### 2.2 Conciliación anuncios ↔ leads", "", "No se pudo armar: falta la lista de leads."]
-    L = ["", "### 2.2 Conciliación anuncios ↔ leads (cada lead de la ventana en una sola categoría)", "",
-         "Universo = lista completa de leads de MaKo (todas las bandas, incluidos descartados) con alta en la ventana; la lista compara el día en UTC. "
-         "La atribución sale de la ficha del lead (`anuncio_de_origen`: campaña + anuncio). Las categorías suman el universo.", ""]
-    claves = sorted({k["clave"] for c in cs.values() for k in c["categorias"]})
-    desc = {k["clave"]: k["descripcion"] for c in cs.values() for k in c["categorias"]}
-    ws = list(cs)
-    filas = [[desc[k]] + [next((x["n"] for x in cs[w]["categorias"] if x["clave"] == k), 0) for w in ws] for k in claves]
-    filas.append(["**Suma de categorías**"] + [cs[w]["suma_categorias"] for w in ws])
-    filas.append(["**Universo: leads de la lista con alta en la ventana**"] + [cs[w]["universo_lista"] for w in ws])
-    filas.append(["Total leads del Dashboard (por alta, zona del negocio)"] + [fnum(cs[w]["dashboard_total"]) for w in ws])
-    filas.append(["Diferencia lista − Dashboard"] + [fnum(cs[w]["dif_lista_vs_dashboard"]) for w in ws])
+    L = ["", "### 1.3 Conciliación leads ↔ anuncios (universo, atribución y exclusiones)", "",
+         "**Universo:** todos los leads de la lista de MaKo (todas las bandas, incluidos descartados), con la fecha de alta en **hora Argentina** "
+         "(la lista informa solo el día UTC, sin hora; la fecha Argentina se toma del Dashboard, que agrupa por el día del negocio). "
+         "La atribución sale de la ficha del lead (`anuncio_de_origen`: campaña + anuncio, último contacto declarado). Exclusiones: ninguna; los leads sin anuncio se muestran como categoría.", ""]
+    cats = sorted({k for w in ws for k in N["atribucion"][w]["categorias"]})
+    filas = [[k] + [N["atribucion"][w]["categorias"].get(k, 0) for w in ws] for k in cats]
+    filas.append(["**Universo (suma de categorías)**"] + [N["atribucion"][w]["universo"] for w in ws])
+    filas.append(["Total leads del Dashboard (por alta)"] + [fnum(N["atribucion"][w]["total_dashboard"]) for w in ws])
+    filas.append(["Diferencia universo − Dashboard"] + [fnum(N["atribucion"][w]["universo"] - N["atribucion"][w]["total_dashboard"])
+                                                       if N["atribucion"][w]["total_dashboard"] is not None else "sin dato" for w in ws])
     L += tabla_md(["Categoría"] + [ETIQ[w] for w in ws], filas)
-    L += ["", "Filas por anuncio del Dashboard (`crm_anuncio`) contra el universo:", ""]
     f2 = []
     for w in ws:
-        x = cs[w]["dashboard_por_anuncio"]
-        f2.append([ETIQ[w], x["filas"], x["leads_en_filas"], x["en_tabla_meta"], x["fuera_de_tabla_meta"], x["sin_dato"],
-                   x["suma_filas_mas_sin_dato"], fnum(cs[w]["dashboard_total"]), "sí" if x["truncada"] else "no",
-                   fnum(cs[w]["meta_leads_reportados"])])
-    L += tabla_md(["Ventana", "Anuncios con fila", "Leads en esas filas", "…de anuncios con gasto en Meta", "…de anuncios sin fila de Meta", "Fila «(sin dato)»",
-                   "Filas + sin dato", "Total Dashboard", "Tabla truncada", "Leads que reporta Meta (otro universo)"], f2)
-    L += ["", "Lectura: «leads en filas por anuncio» no es el total de leads; la diferencia son los leads sin anuncio atribuido (fila «(sin dato)»). "
+        a = N["atribucion"][w]
+        f2.append([ETIQ[w], a["atribuidos_lista"], a["sin_atribucion_lista"], a["atribuidos_dashboard"], a["sin_dato_dashboard"],
+                   "sí" if a["dashboard_truncado"] else "no", fnum(a["leads_meta_reportados"])])
+    L += ["", "Atribuidos y sin atribuir, lista contra filas por anuncio del Dashboard:", ""]
+    L += tabla_md(["Ventana", "Atribuidos (lista)", "Sin atribución (lista)", "Atribuidos (filas por anuncio del Dashboard)", "Fila «(sin dato)» del Dashboard",
+                   "Tabla truncada", "Leads que reporta Meta (otro universo)"], f2)
+    b = N["bordes_utc_art"]
+    L += ["", "**UTC frente a hora Argentina.** Un lead creado entre las 21:00 y las 24:00 de Argentina figura con el día siguiente en la lista (UTC). "
+          "Leads cuyo día UTC y día Argentina caen en lados distintos del borde de una ventana (así la lista en UTC daba un lead de más en 28 días frente al Dashboard):", ""]
+    L += tabla_md(["Ventana", "Lead", "Día UTC (lista)", "Día Argentina (Dashboard)", "Contado por"],
+                  [[ETIQ[x["ventana"]], x["lead_id"], x["alta_utc"], x["alta_art"], x["cuenta_en"]] for x in b]) if b else ["Ningún lead cambia de ventana por la diferencia horaria."]
+    sin_verif = len(getattr(D, "alta_art_faltan", []) or [])
+    L += ["", f"Leads con fecha Argentina verificada: {len(getattr(D, 'alta_art', {}))}; sin verificar (se usó el día UTC): {sin_verif}.",
+          "Lectura: «atribuidos» no es el total de leads; la diferencia son los leads sin anuncio (Cal.com directo, landing sin identificador, carga manual). "
           "Los «leads que reporta Meta» son eventos del píxel, no registros del CRM: no se concilian con los leads de MaKo."]
+    D.conciliacion_leads = {w: N["atribucion"][w] for w in ws}
+    return L
+
+
+def bloque_consultas(D, N):
+    c = N["consultas"]
+    L = ["", "### Estado de las fuentes (contador único de consultas)", "",
+         f"Consultas realizadas: **{c['total']}** (Dashboard {c['dashboard']}, de ellas {c['dashboard_filtradas']} con filtro por campaña/página · operaciones {c['operaciones']}). "
+         f"Con error: **{c['con_error']}**. Llamadas HTTP incluidos reintentos: {c['llamadas_http']}. Es el único contador del reporte: la cobertura (1.2), el manifest y este cierre coinciden.", ""]
+    L += tabla_md(["Operación", "Consultas"], [[k, v_] for k, v_ in c["por_operacion"].items()])
+    reg = getattr(D, "registro", []) or []
+    mal = [r for r in reg if not r.get("ok")]
+    if mal:
+        L += ["", "Consultas con error:", ""] + tabla_md(["Tipo", "Consulta", "Estado HTTP", "Error"],
+              [[r.get("tipo"), r.get("op") or r.get("etq"), r.get("status"), (r.get("error") or "")[:80]] for r in mal[:30]])
+    todas, _ = estado_fuentes(D)
+    fechas = sorted({r.get("fecha_respuesta") for _, _, r in todas if isinstance(r, dict) and r.get("fecha_respuesta")})
+    if fechas:
+        L += ["", f"Respuestas de MaKo fechadas entre {fechas[0]} y {fechas[-1]}."]
+    dh = sorted({r.get("datos_hasta") for _, _, r in todas if isinstance(r, dict) and r.get("datos_hasta")})
+    if dh:
+        L += [f"Datos disponibles hasta: {dh[-1]} (Meta llega con un día de atraso)."]
+    return L
+
+
+def bloque_calendario(D, N):
+    """Cobertura temporal real de cada fuente de reuniones, R1 y R2."""
+    rc = N["reuniones"]
+    L = ["", "### Cobertura temporal real de cada fuente de reuniones", "",
+         f"El calendario del CRM (`llamadas_del_equipo`) devuelve {rc.get('filas')} reuniones entre **{rc.get('calendario_desde')}** y **{rc.get('calendario_hasta')}** "
+         f"(tipos: {rc.get('por_tipo')}). `metricas_negocio` y el Dashboard cuentan todas las reuniones con fecha en la ventana, sin ese límite de calendario. "
+         "Por eso una ventana que empieza antes del primer día del calendario NO es comparable: no es una diferencia de conteo sino de cobertura.", ""]
+    ws = [w for w in VENTANAS_TABLERO if w in D.vent]
+    filas = []
+    for w in ws:
+        d, h = (x.isoformat() for x in D.vent[w])
+        sel = [x for x in D.reuniones if x["reunion"] == "R1" and d <= (x["fecha"] or "") <= h]
+        cal = {e: len([x for x in sel if x["estado"] == e]) for e in ESTADOS_REUNION}
+        mn = lambda k: rep(D, w, "t", k)
+        filas.append([ETIQ[w], f"{d} a {h}", rc["ventanas"].get(w), len(sel), fnum(mn("j1_programadas")),
+                      f"{cal['Asistió']} / {fnum(mn('j1_realizadas'))}", f"{cal['No vino']} / {fnum(mn('j1_noshow'))}", f"{cal['Sin marcar']} / {fnum(mn('j1_sin_marcar'))}",
+                      "comparable" if rc["ventanas"].get(w) == "completa" else "NO comparable (cobertura parcial del calendario)"])
+    L += ["**R1** (calendario / `metricas_negocio`):", ""] + tabla_md(["Ventana", "Fechas", "Cobertura del calendario", "Calendario: programadas", "metricas_negocio: programadas",
+                                                                      "Asistió (cal. / m.n.)", "No vino (cal. / m.n.)", "Sin marcar (cal. / m.n.)", "Lectura"], filas)
+    filas = []
+    for w in ws:
+        d, h = (x.isoformat() for x in D.vent[w])
+        sel = [x for x in D.reuniones if x["reunion"] == "R2" and d <= (x["fecha"] or "") <= h]
+        filas.append([ETIQ[w], len(sel), fnum(rep(D, w, "t", "j2_programadas")), fnum(rep(D, w, "t", "j2_realizadas")), fnum(rep(D, w, "t", "j2_noshow")), fnum(rep(D, w, "t", "j2_sin_marcar"))])
+    ev = (getattr(D, "tecnico", None) or {}).get("eventos_agenda") or []
+    r2 = [e for e in ev if e.get("de_integraciones") == "R2"]
+    L += ["", "**R2** (el calendario no devuelve ninguna R2; `metricas_negocio` sí cuenta R2 con fecha):", ""]
+    L += tabla_md(["Ventana", "R2 en el calendario", "R2 programadas (m.n.)", "R2 realizadas (m.n.)", "R2 no vino (m.n.)", "R2 sin marcar (m.n.)"], filas)
+    cr0 = rc.get("contraste_rango_comun")
+    p_cal, p_mn = (cr0["R2"]["programadas"] if cr0 else (None, None))
+    if cr0 and p_cal == p_mn:
+        diag = (f"**Diagnóstico:** en el rango común del calendario ({cr0['desde']} a {cr0['hasta']}) hay {fnum(p_cal)} R2 en el calendario y {fnum(p_mn)} en `metricas_negocio`: coinciden. "
+                "Las R2 que `metricas_negocio` cuenta en ventanas más largas son anteriores al primer día del calendario: es una diferencia de **cobertura temporal**, no de conteo. "
+                "Si el calendario listaría una R2 no se pudo probar, porque no hay ninguna dentro de su rango.")
+    elif cr0:
+        diag = (f"**Diagnóstico:** en el rango común hay {fnum(p_cal)} R2 en el calendario contra {fnum(p_mn)} en `metricas_negocio`: diferencia a investigar (R2 que el calendario no lista).")
+    else:
+        diag = "**Diagnóstico:** no hay rango común verificable."
+    L += ["", diag,
+          "Observación aparte (no probada como causa): el tipo de evento de R2 de Cal.com está designado como R2 en Integraciones pero **no está vinculado a una etapa del CRM** "
+          f"(`listar_eventos_agenda`: vinculado = {r2[0]['vinculado'] if r2 else 'sin dato'}); si una R2 futura no aparece en el calendario, ese vínculo es el primer lugar donde mirar. "
+          "El responsable técnico puede revisarlo; este reporte no lo modifica."]
+    cr = rc.get("contraste_rango_comun")
+    if cr:
+        L += ["", f"**Contraste en el rango común {cr['desde']} a {cr['hasta']}** (donde el calendario sí cubre):", ""]
+        filas = [[f"R1 {k.replace('_', ' ')}", c_, fnum(m_), "coincide" if c_ == m_ else "DIFIERE"] for k, (c_, m_) in cr["R1"].items()]
+        p, m = cr["R2"]["programadas"]
+        filas.append(["R2 programadas", p, fnum(m), "coincide" if p == m else "DIFIERE: R2 ausente del calendario"])
+        L += tabla_md(["Concepto", "Calendario", "metricas_negocio", "Estado"], filas)
     return L
 
 
@@ -2413,14 +2873,16 @@ def construir(D, MET, hoy, ahora, correcciones):
     L += bloque_indice()
     L += bloque_resumen(D, MET)
     L += bloque_validacion(D, MET, hoy)
+    L += bloque_conciliacion(D, MET, hoy)
     L += bloque_cobertura(D)
     L += bloque_conciliacion_leads(D)
-    L += bloque_conciliacion(D, MET, hoy)
+    L += bloque_conciliaciones(D, D.norm)
     L += bloque_tablero(D, MET)
     L += bloque_publicidad(D, MET)
     L += bloque_landing(D, MET)
+    L += bloque_vsl_permanente(D, D.norm)
     L += bloque_landing_v4(D)
-    L += bloque_cadena_v4(D)
+    L += bloque_pixel(D)
     L += bloque_funnel(D, MET)
     L += bloque_reuniones(D, MET, hoy)
     L += bloque_pipeline(D, hoy)
@@ -2431,6 +2893,8 @@ def construir(D, MET, hoy, ahora, correcciones):
     L += bloque_clientes(D)
     L += bloque_alertas(D, MET, hoy, correcciones)
     L += bloque_faltantes(D)
+    L += bloque_pendientes(D)
+    L += bloque_consultas(D, D.norm)
     return "\n".join(L) + "\n"
 
 
@@ -2477,10 +2941,23 @@ def main():
     D.ingesta = ING.cargar_todo(AQUI / "entradas")
     D.opor = V4.oportunidades(D, CL, hoy, V4.cargar_estados())
     D.cohortes = V4.cohortes(D.opor, hoy)
+    est_com = V4.cargar_estados()
+    bandas = {k: e.get("banda") for k, e in (est_com.get("etapas") or {}).items()}
+    D.norm = NORM.construir(D, CL, ci, p2p_gasto, desc_gasto, [w for w in VENTANAS_TABLERO if w in D.vent],
+                            getattr(cli, "llamadas", None), bandas)
     MET = calcular_metricas(D)
+    D.rechazos = NORM.rechazar(MET, D.norm, list(D.vent))
+    D.pendientes = PEND.matriz(D, D.norm)
     rows = filas_csv(D, MET)
     corr = correcciones_vs_previo(a.previo, rows) if a.previo else None
     md = construir(D, MET, hoy, ahora, corr)
+    D.control = CTRL.revisar(md, [m_["etiqueta"] for m_ in METRICAS])
+    md += "\n".join(["", "## I. Controles automáticos sobre este reporte", "",
+                     f"Leídas {len(CTRL.tablas(md))} tablas: métricas con dos valores distintos en secciones distintas: **{len(D.control['conflictos_de_valores'])}** · "
+                     f"frases que ya no son válidas (cierres/CAC/ROAS reales, anuncios desconocidos asumidos CI): **{len(D.control['frases_prohibidas'])}** · "
+                     f"encabezados numerados duplicados: **{len(D.control['numeracion_duplicada'])}**. Resultado: **{'OK' if D.control['ok'] else 'REVISAR'}**."] +
+                    [f"- {c['metrica']} ({c['ventana']}): {c['valores']}" for c in D.control["conflictos_de_valores"]] +
+                    [f"- línea {x['linea']}: {x['motivo']}" for x in D.control["frases_prohibidas"]] + [""])
     (out / "reporte.md").write_text(md, encoding="utf-8")
     with open(out / "datos.csv", "w", newline="", encoding="utf-8") as f:
         wr = csv.writer(f)

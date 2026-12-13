@@ -2,9 +2,9 @@
 
 Extractor de **solo lectura** para la API de MaKo. Genera un reporte Markdown con estructura fija (cabecera, índice, A, bloques 1 a 9 y G), un CSV largo, un CSV chico de KPI para comparar días y un JSON con identificadores.
 
-## Estado (V4.0-a1, en validación — ver `docs/ESTADO_V4.md`)
+## Estado (V4.0-a2, en validación — ver `docs/ESTADO_V4.md`)
 
-V4 amplía la V3 (no la reemplaza): clasificación CI/P2P por ID, cobertura por consulta, conciliación de leads, oportunidades de todas las bandas, landing/VSL, cadena de trazabilidad, ingesta de Eva y Joan y 12 archivos diarios con `manifest`. Documentación en `docs/`; plantillas en `plantillas/`; configuración local de campañas en `clasificacion_negocio.json` (ignorada por git; modelo en `clasificacion_negocio.ejemplo.json`).
+V4-a2 agrega una **capa de datos normalizada única** (`mako_norm.py`): todas las secciones, el CSV y el JSON leen los mismos datos; las identidades entre secciones se concilian y, si una no cierra, la métrica queda **rechazada** (`mako_control.py` revisa además el reporte ya renderizado). Los pendientes técnicos viven en una matriz de estados (`mako_pendientes.py`); las plantillas de Eva y Joan se generan con `generar_plantillas.py`. V4 amplía la V3 (no la reemplaza): clasificación CI/P2P por ID, cobertura por consulta, conciliación de leads, oportunidades de todas las bandas, landing/VSL, cadena de trazabilidad, ingesta de Eva y Joan y 12 archivos diarios con `manifest`. Documentación en `docs/`; plantillas en `plantillas/`; configuración local de campañas en `clasificacion_negocio.json` (ignorada por git; modelo en `clasificacion_negocio.ejemplo.json`).
 
 ### Estado de la V3 (base)
 

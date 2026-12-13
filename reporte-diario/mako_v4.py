@@ -388,10 +388,10 @@ def cargar_estados(ruta=None):
         return {"etapas": {}, "estado_de_aprobacion": "diccionario no encontrado"}
 
 
-CLIENTE_CON_PAGO = "sí (≥1 pago registrado en MaKo)"
-SIN_PAGO = "sin pago registrado en MaKo"
+CLIENTE_CON_PAGO = "pago registrado en MaKo (sin corroboración de Eva)"
+SIN_PAGO = "sin pago registrado en MaKo (no prueba que no haya pagado)"
 NR = "no registrado"
-COLS_OPORT = ["lead_id", "alta_utc", "edad_dias", "etapa_mako", "etapa_key", "banda", "estado_registrado_mako", "estado_comercial_propuesto",
+COLS_OPORT = ["lead_id", "alta_art", "alta_utc", "edad_dias", "etapa_mako", "etapa_key", "banda", "estado_registrado_mako", "estado_comercial_propuesto",
               "calificacion_comercial_registrada", "oferta_presentada", "aceptacion_verificable", "contrato", "primer_pago",
               "cliente_ganado", "cliente_perdido", "oportunidad_abierta", "postergada", "resultado_desconocido",
               "negocio", "origen", "campana_id", "anuncio_id", "closer", "setter", "asistio_r1", "asistio_r2", "fecha_agenda",
@@ -423,7 +423,7 @@ def oportunidades(D, clasif, hoy, estados):
         cid = fi.get("campana_id") or (fi.get("origen") if str(fi.get("origen") or "").isdigit() else None)
         neg = clasif.por_id(cid) if cid else "sin atribución a campaña"
         fila = {
-            "lead_id": lid, "alta_utc": x.get("alta"), "edad_dias": edad, "etapa_mako": x.get("etapa"), "etapa_key": ek, "banda": banda,
+            "lead_id": lid, "alta_art": x.get("alta"), "alta_utc": x.get("alta_utc", x.get("alta")), "edad_dias": edad, "etapa_mako": x.get("etapa"), "etapa_key": ek, "banda": banda,
             "estado_registrado_mako": fi.get("estado") or x.get("estado"), "estado_comercial_propuesto": prop,
             "calificacion_comercial_registrada": ("sí" if fi.get("calificado") else ("no" if fi.get("calificado") is not None else "desconocido")) if fi else "sin ficha",
             "oferta_presentada": NR, "aceptacion_verificable": NR, "contrato": NR,
@@ -455,7 +455,7 @@ def cohortes(ops, hoy):
     por_sem = {}
     for o in ops:
         try:
-            a = date.fromisoformat(o["alta_utc"])
+            a = date.fromisoformat(o["alta_art"])
         except (ValueError, TypeError):
             continue
         por_sem.setdefault(a - timedelta(days=a.weekday()), []).append((a, o))
@@ -579,8 +579,30 @@ def extraer_landing(cli, D, cov, clasif):
                         pp = {c["corte"]: c["porcentaje"] for c in t_.get("por_porcentaje", [])}
                         pm = {c["minuto"]: c["porcentaje"] for c in t_.get("por_minuto", [])}
                         seg[tipo] = {"arrancaron": t_.get("arrancaron"), "medidos": t_.get("medidos"), "p25": pp.get(25), "p50": pp.get(50),
-                                     "p75": pp.get(75), "p100": pp.get(100), "min1": pm.get(1), "min2": pm.get(2), "min3": pm.get(3)}
+                                     "p75": pp.get(75), "p100": pp.get(100), "min1": pm.get(1), "min2": pm.get(2), "min3": pm.get(3),
+                                     "por_minuto": {int(k_): v_ for k_, v_ in sorted(pm.items())}}
         L["segmentos"].append(seg)
+    # a2: reproducción voluntaria por ventana (retención con y sin autoplay + visitantes elegibles de la página de producción)
+    L["por_ventana"] = {}
+    for w, (d, h) in D.vent.items():
+        if w == "ayer_previo":
+            continue
+        ret = _json_op(cli.op("retencion_landing", {"url": url, "desde": d.isoformat(), "hasta": h.isoformat()}))
+        vis = cli.dash(dict(c="visitas", m="visitas,visitantes", dim=None, nivel="kpi", fecha=None, lim=None, desde_fijo=None, des=None,
+                            filtros=[{"campo": "pagina", "valores": [dom]}]), d.isoformat(), h.isoformat(), etq=f"visitas_pagina_ci_ventana|{w}")
+        vids = []
+        for vd in (ret or {}).get("videos", []):
+            fila = {"video_id": vd.get("video_id"), "titulo": vd.get("titulo"), "duracion_s": vd.get("duracion_segundos")}
+            for tipo in ("todos", "dieron_play"):
+                t_ = vd.get(tipo) or {}
+                pp = {c["corte"]: c["porcentaje"] for c in t_.get("por_porcentaje", [])}
+                pm = {int(c["minuto"]): c["porcentaje"] for c in t_.get("por_minuto", [])}
+                fila[tipo] = {"arrancaron": t_.get("arrancaron"), "medidos": t_.get("medidos"),
+                              "p25": pp.get(25), "p50": pp.get(50), "p75": pp.get(75), "p100": pp.get(100), "por_minuto": dict(sorted(pm.items()))}
+            vids.append(fila)
+        L["por_ventana"][w] = {"desde": d.isoformat(), "hasta": h.isoformat(), "medido": (ret or {}).get("medido") if ret else None,
+                               "visitas": num(vis["tot"].get("visitas")) if vis["ok"] else None,
+                               "visitantes": num(vis["tot"].get("visitantes")) if vis["ok"] else None, "videos": vids}
     L["disponible"] = True
     cov.add("auditoría landing/VSL", "ult90", recuperadas=len(L["segmentos"]), errores=errores)
     return L
@@ -594,10 +616,19 @@ def _qs(url):
         return {}
 
 
+def _host(u):
+    from urllib.parse import urlparse
+    try:
+        return urlparse(u).hostname
+    except ValueError:
+        return None
+
+
 def extraer_tracking(cli, D, cov, clasif, dias=90):
     """Cadena anuncio → visitante → lead usando `tracking_lead` (solo lectura). Guarda solo derivados:
-    nunca el nombre del lead, ni la URL completa, ni identificadores de clic."""
-    from datetime import timedelta
+    nunca el nombre del lead, ni la URL completa, ni identificadores de clic.
+
+    MaKo no expone el visitor_id: solo informa si hay un visitante vinculado y sus eventos (los 60 más recientes)."""
     D.tracking = {}
     ids = [i for i, x in D.universo.items() if x.get("ficha") and not x["ficha"].get("error")]
     err = 0
@@ -610,23 +641,127 @@ def extraer_tracking(cli, D, cov, clasif, dias=90):
         if res.get("sin_datos"):
             D.tracking[i] = {"visitante": False}
             continue
-        utm = {}
-        pageviews = 0
-        for e in res.get("eventos") or []:
+        evs = res.get("eventos") or []
+        tope = res.get("eventos_tope") or 60
+        pv = []   # pageviews con su UTM (más reciente primero, tal como los devuelve MaKo)
+        for e in evs:
             if e.get("tipo") == "pageview" and e.get("landing_url"):
-                pageviews += 1
                 q = _qs(e["landing_url"])
-                if q.get("utm_campaign") and not utm:
-                    utm = {"campana_id": q.get("utm_campaign"), "anuncio_id": q.get("utm_content"), "conjunto_id": q.get("utm_term"),
-                           "fuente": q.get("utm_source"), "medio": q.get("utm_medium"), "fbclid": bool(q.get("fbclid"))}
+                u = None
+                if q.get("utm_campaign"):
+                    u = {"campana_id": q.get("utm_campaign"), "anuncio_id": q.get("utm_content"), "conjunto_id": q.get("utm_term"),
+                         "fuente": q.get("utm_source"), "medio": q.get("utm_medium")}
+                pv.append({"ts": e.get("ts"), "utm": u, "fbclid": bool(q.get("fbclid")), "origen": _host(e.get("referrer") or "")})
+        con_utm = [p for p in pv if p["utm"]]
+        utm_ultima = con_utm[0] if con_utm else None            # el más reciente
+        utm_primera = con_utm[-1] if con_utm else None          # el más antiguo dentro de los eventos devueltos
+        vis = res.get("visitas") or {}
         v = res.get("vsl") or {}
-        D.tracking[i] = {"visitante": True, "visitas": (res.get("visitas") or {}).get("total"),
-                         "min_hasta_datos": res.get("minutos_desde_la_primera_visita"), "dejo_datos": bool(res.get("dejo_sus_datos")),
-                         "eventos_recortados": bool(res.get("eventos_recortados")), "pageviews_en_eventos": pageviews, "utm": utm or None,
-                         "plays": v.get("plays"), "max_pct": v.get("max_pct"),
-                         "videos": [{"id": x.get("videoId"), "titulo": x.get("titulo"), "plays": x.get("plays"), "max_pct": x.get("maxPct")}
-                                    for x in v.get("por_video") or [] if (x.get("plays") or 0) > 0]}
-    cov.add("tracking_lead (landing/VSL por lead)", "ult90", esperado=len(ids), recuperadas=len(D.tracking), unicas=len(D.tracking), errores=err)
+        n_ev = len(evs)
+        recortado = bool(res.get("eventos_recortados")) or n_ev >= tope
+        visitas_total = vis.get("total")
+        D.tracking[i] = {
+            "visitante": True, "visitas": visitas_total, "dias_distintos": vis.get("dias_distintos"),
+            "primera_visita": vis.get("primera"), "ultima_visita": vis.get("ultima"),
+            "min_hasta_datos": res.get("minutos_desde_la_primera_visita"), "dejo_datos": bool(res.get("dejo_sus_datos")),
+            "dejo_datos_ts": res.get("dejo_sus_datos") if isinstance(res.get("dejo_sus_datos"), str) else None,
+            "eventos_n": n_ev, "eventos_tope": tope, "eventos_recortados": recortado,
+            "pageviews_en_eventos": len(pv), "pageviews_con_utm": len(con_utm), "pageviews_con_fbclid_sin_utm": sum(1 for p in pv if p["fbclid"] and not p["utm"]),
+            "cobertura_historial": ("completa" if (not recortado and (visitas_total is None or len(pv) >= visitas_total)) else
+                                    f"parcial: {len(pv)} de {visitas_total} visitas en los últimos {n_ev} eventos"),
+            "utm": utm_ultima["utm"] if utm_ultima else None,          # compatibilidad: UTM más reciente
+            "utm_ultima": utm_ultima, "utm_primera": utm_primera,
+            "anuncios_utm": sorted({p["utm"]["anuncio_id"] for p in con_utm if p["utm"].get("anuncio_id")}),
+            "origenes": sorted({p["origen"] for p in pv if p["origen"]}),
+            "plays": v.get("plays"), "max_pct": v.get("max_pct"),
+            "eventos_play": sum(1 for e in evs if e.get("tipo") == "play"),
+            "eventos_retencion": sum(1 for e in evs if e.get("tipo") == "retencion"),
+            "videos": [{"id": x.get("videoId"), "titulo": x.get("titulo"), "plays": x.get("plays"), "max_pct": x.get("maxPct")}
+                       for x in v.get("por_video") or [] if (x.get("plays") or 0) > 0]}
+    cov.add("tracking_lead (landing/VSL por lead)", "ult90", esperado=len(ids), recuperadas=len(D.tracking), unicas=len(D.tracking), errores=err,
+            nota=f"{sum(1 for t_ in D.tracking.values() if t_.get('eventos_recortados'))} leads con historial recortado por el límite de eventos")
+
+
+def extraer_alta_art(cli, D, hoy, cov, dias=91):
+    """Fecha de alta en HORA ARGENTINA de cada lead.
+
+    `crm/leads` entrega created_at como fecha UTC (sin hora); el Dashboard agrupa por día del negocio (Argentina).
+    Se consulta el Dashboard día por día con dimensión «lead» y se guarda solo el ID de cada fila (nunca el nombre)."""
+    from datetime import timedelta
+    D.alta_art = {}
+    spec = dict(c="leads", m="leads", dim="lead", nivel="det", fecha="alta", lim=50, desde_fijo=None, des=None)
+    errores = trunc = 0
+    d = hoy - timedelta(days=dias)
+    while d <= hoy:
+        t = cli.dash(spec, d.isoformat(), d.isoformat(), etq=f"leads_por_dia_art|{d}")
+        if not t["ok"]:
+            errores += 1
+        else:
+            trunc += t.get("fuera") or 0
+            for f in t["filas"]:
+                try:
+                    D.alta_art[int(f["ref"])] = d.isoformat()
+                except (TypeError, ValueError):
+                    errores += 1
+        d += timedelta(days=1)
+    desde = (hoy - timedelta(days=dias)).isoformat()
+    faltan = [i for i, x in (getattr(D, "universo", {}) or {}).items() if x["alta"] >= desde and i not in D.alta_art]
+    D.alta_art_faltan = faltan
+    # La fecha de alta oficial del reporte es la de Argentina; se conserva la fecha UTC original de la lista.
+    for i, x in D.universo.items():
+        x["alta_utc"] = x["alta"]
+        if i in D.alta_art:
+            x["alta"], x["alta_fuente"] = D.alta_art[i], "Dashboard (día Argentina)"
+        else:
+            x["alta_fuente"] = "lista (día UTC, sin verificar)"
+    for l in getattr(D, "pipeline", []) or []:
+        if l.get("id") in D.alta_art:
+            l["alta_utc"], l["alta"] = l.get("alta"), D.alta_art[l["id"]]
+    cov.add("fecha de alta en hora Argentina (Dashboard leads por día)", f"{desde}..{hoy}", esperado=len([1 for x in D.universo.values() if x['alta'] >= desde]),
+            recuperadas=len(D.alta_art), unicas=len(D.alta_art), errores=errores, truncadas=trunc,
+            nota=f"{len(faltan)} leads sin fecha Argentina verificada (se usa la fecha UTC y se marca)")
+
+
+def extraer_tecnico(cli, D, cov, hoy):
+    """Lecturas gratuitas y de solo lectura que documentan qué se puede y qué no recuperar de Meta/píxel/agenda."""
+    T = {}
+    ep = D.est_json("estado_pixel") or {}
+    inst = ep.get("version_instalada")
+    T["pixel"] = {"instalada": inst, "actual": ep.get("version_actual"), "codigo_viejo_segun_mako": ep.get("codigo_viejo"),
+                  "recibio_en_ultimos_dias": ep.get("recibio_en_ultimos_dias"), "ultima_visita": ep.get("ultima_visita")}
+    if inst:
+        r = cli.op("novedades_pixel", {"instalada": str(inst)})
+        T["pixel"]["novedades"] = ((r["json"].get("resultado") or {}).get("novedades") if r["ok"] else None)
+        T["pixel"]["novedades_error"] = None if r["ok"] else r.get("error")
+    r = cli.op("publicaciones_meta_mako")
+    pubs = (r["json"].get("resultado") or {}).get("publicaciones") if r["ok"] else None
+    T["publicaciones_mako"] = ([{"id": p.get("id"), "status": p.get("status"), "objetivo": p.get("objetivo"), "creada": (p.get("creada") or "")[:10],
+                                 "meta_campaign_id": p.get("meta_campaign_id"), "n_adsets": len(p.get("meta_adset_ids") or []),
+                                 "n_ads": len(p.get("meta_ad_ids") or [])} for p in pubs] if pubs is not None else None)
+    r = cli.op("eventos_agenda")
+    ev = (r["json"].get("resultado") or {}) if r["ok"] else {}
+    T["eventos_agenda"] = [{"proveedor": e.get("proveedor"), "evento": e.get("evento"), "duracion_min": e.get("duracion_min"),
+                            "de_integraciones": e.get("de_integraciones"), "vinculado": bool(e.get("vinculado_a"))}
+                           for e in ev.get("eventos", [])] if r["ok"] else None
+    d28, h28 = D.vent["ult28"]
+    r = cli.op("cobertura_guiones", {"desde": d28.isoformat(), "hasta": h28.isoformat()})
+    T["cobertura_guiones"] = (r["json"].get("resultado") if r["ok"] else None)
+    D.tecnico = T
+    cov.add("lecturas técnicas (píxel, publicaciones, agenda, guiones)", "estado", recuperadas=sum(1 for k in ("publicaciones_mako", "eventos_agenda", "cobertura_guiones") if T.get(k) is not None))
+
+
+def extraer_calendario_cmp(cli, D, hoy):
+    """Cobertura temporal real del calendario de reuniones contra metricas_negocio en el mismo rango."""
+    from datetime import date as _d, timedelta
+    fechas = sorted(x["fecha"] for x in D.reuniones if x.get("fecha"))
+    D.cal = {"min": fechas[0] if fechas else None, "max": fechas[-1] if fechas else None, "n": len(fechas),
+             "por_tipo": {k: sum(1 for x in D.reuniones if x.get("reunion") == k) for k in sorted({x.get("reunion") for x in D.reuniones})}}
+    if fechas:
+        desde = fechas[0]
+        hasta = (hoy - timedelta(days=1)).isoformat()
+        r = cli.op("metricas_negocio", {"desde": desde, "hasta": hasta})
+        D.cal["cmp_desde"], D.cal["cmp_hasta"] = desde, hasta
+        D.cal["cmp"] = ((r["json"].get("resultado") or {}).get("totales") if r["ok"] else None)
 
 
 def cadena(D, w, clasif):

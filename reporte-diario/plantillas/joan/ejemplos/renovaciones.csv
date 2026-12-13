@@ -1,0 +1,2 @@
+cliente_id,tipo_contrato,fecha_inicio,fecha_fin,elegible_renovacion,renovacion_presentada,renovacion_aceptada,renovacion_cobrada,mrr,moneda,motivo_cancelacion,pausa_estacional
+EJ-CLI-001,plazo_fijo,2026-01-15,2026-04-15,si,si,no,no,,,,no

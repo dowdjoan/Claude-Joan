@@ -1,0 +1,3 @@
+contrato_id,cliente_id,oportunidad_id,fecha_contrato,tipo,monto_contratado,moneda,descuento,duracion_meses,recurrente
+EJ-CTR-001,EJ-CLI-001,EJ-OPO-001,2026-01-15,inicial,2000,USD,0,3,no
+EJ-CTR-002,EJ-CLI-001,,2026-04-20,renovacion,1500,USD,100,3,no

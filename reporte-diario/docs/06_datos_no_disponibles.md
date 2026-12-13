@@ -19,3 +19,5 @@
 | Nombres reales de closers y clientes | Anonimizados por HTTP | MaKo |
 | Aprobación del diccionario de estados comerciales | Pendiente | **JuanFran y Joan** |
 | Confirmación de qué campañas son CI / P2P (hay campañas sin regla) | Pendiente | **JuanFran y Joan** |
+
+El estado exacto de cada ítem (resuelto · parcial · bloqueado por acceso · pendiente de datos externos) se publica en cada corrida en `pendientes-AAAA-MM-DD.csv` y en la sección H del reporte, con la operación de la API involucrada. Operaciones `externo` que **no** se llaman sin autorización: `ver_estado_meta`, `listar_anuncios_meta`, `listar_conjuntos_meta`, `ver_datos_campana_meta`, `ver_datos_conjunto_meta`, `ver_publico_conjunto_meta`, `listar_eventos_pixel_meta`, `listar_conversiones_meta`; y nunca se llaman las que disparan eventos (`probar_capi_meta`, `verificar_pagina_pixel`).

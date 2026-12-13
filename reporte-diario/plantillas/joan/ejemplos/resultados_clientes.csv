@@ -1,0 +1,2 @@
+cliente_id,desde,hasta,inversion_publicitaria,moneda,consultas,propietarios_calificados,no_calificados,pendientes,compradores,contactados,tiempo_respuesta_horas,tasaciones,captaciones,exclusivas,ventas_verificadas,cumple_compromiso
+EJ-CLI-001,2026-01-01,2026-01-31,600,USD,50,12,30,8,10,42,2.5,4,2,1,0,desconocido

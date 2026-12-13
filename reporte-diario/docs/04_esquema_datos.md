@@ -19,3 +19,15 @@ Convenciones: zona America/Argentina/Buenos_Aires; se conserva la marca de tiemp
 | 13 | Alertas de calidad | id | consulta, esperado, recuperado, estado | extractor | `calidad-datos-*.json` |
 
 Cada métrica documenta nombre, ID, definición, fórmula, numerador, denominador, unidad, fuente, fecha usada, filtros, granularidad, actualización, cobertura y limitaciones en `02_diccionario_metricas.md`.
+
+## Archivos diarios agregados en V4-a2
+
+| Archivo | Contenido |
+|---|---|
+| `trazabilidad-AAAA-MM-DD.csv` | Una fila por lead (sin nombre, teléfono ni email): fecha de alta en hora Argentina y en UTC, etapa, banda, atribución declarada (campaña/anuncio), visitante vinculado (el ID del visitante no lo expone MaKo), UTM de la primera y de la última interacción, coincidencia declarado ↔ UTM, plays, retención máxima, reserva, R1, asistencia, calificación, pago registrado, y cobertura del historial (límite de 60 eventos). |
+| `pendientes-AAAA-MM-DD.csv` | Matriz de pendientes: ítem, estado (resuelto · parcial · bloqueado por acceso · pendiente de datos externos), evidencia, operación y responsable. |
+| `diccionario-AAAA-MM-DD.csv` | Diccionario de métricas del día (clave, bloque, etiqueta, formato, si fue rechazada en alguna ventana, regla). |
+| `calidad-datos-AAAA-MM-DD.json` | Ahora incluye el contador único de consultas, las conciliaciones (partes, esperado, obtenido, residuo, estado), las métricas rechazadas, los leads de borde UTC/Argentina, la cobertura del calendario y el control del reporte renderizado. |
+| `manifest-AAAA-MM-DD.json` | Ahora incluye consultas, métricas rechazadas, conteo de conciliaciones y de pendientes. |
+
+Capa normalizada: `D.norm` (en memoria; se exporta en `datos-*.json` → `normalizado`).

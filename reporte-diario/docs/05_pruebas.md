@@ -6,7 +6,7 @@ Se ejecutan con datos sintéticos locales (nunca contra producción) y, para la 
 python3 -I -m unittest discover -s reporte-diario/tests -v
 ```
 
-Resultado de la última corrida: **40 pruebas, todas OK** (la de regresión se omite si no existe el fixture privado o la extracción de la misma fecha).
+Resultado de la última corrida: ver «V4-a2» al final de este archivo (todas OK) (la de regresión se omite si no existe el fixture privado o la extracción de la misma fecha).
 
 | Caso exigido en la Fase 6 | Prueba | Archivo |
 |---|---|---|
@@ -30,3 +30,22 @@ Resultado de la última corrida: **40 pruebas, todas OK** (la de regresión se o
 - Reservas duplicadas por reprogramación: solo se marca `posible_reprogramacion` en `reuniones-*.csv`; no hay prueba dedicada.
 - Denominadores de VSL (autoplay vs. play manual): documentados, sin prueba sintética.
 - Cambios retroactivos sin explicación: `cambios-*.csv` se genera, pero con una sola serie previa no puede probarse en vivo.
+
+## V4-a2: pruebas agregadas
+
+Archivos `tests/test_a2_norm.py` y `tests/test_a2_plantillas.py` (datos 100% sintéticos; ninguna cifra del negocio).
+
+| Control | Prueba |
+|---|---|
+| Un solo contador de consultas | `TestConsultas.test_un_solo_contador` |
+| Lead en el borde UTC/Argentina cae en ventanas distintas | `TestLeadsYBordes.test_lead_de_borde_utc_art_cae_en_ventanas_distintas` |
+| No se guardan nombres ni contactos; visitante y autoplay por lead «no expuesto» | `test_no_guarda_nombres_ni_contactos` |
+| Declarado vs UTM: coincide / multi-toque / misma campaña / otra campaña / sin dato (no se asume error) | `TestCoincidencia.test_clases` |
+| Residuo de guiones explícito; cuenta = CI + P2P + desconocido; lista vs Dashboard | `TestConciliaciones` |
+| Una identidad que no cierra rechaza la métrica solo en su ventana | `test_rechazo_borra_el_valor_solo_en_su_ventana` |
+| Flujo por ventana y saldo al corte no se mezclan | `TestFinanzasModeloUnico` |
+| Estados de la matriz de pendientes; ninguna operación externa ni que dispare eventos está en la lista cerrada | `TestPendientes` |
+| Reporte renderizado: misma métrica con dos valores, frases prohibidas (cierres/CAC/ROAS reales, desconocido = CI), numeración duplicada | `TestControlDelReporte` |
+| Plantillas de Eva y Joan coinciden con el esquema; ejemplos ficticios válidos y sin datos reales; guías documentan todas las columnas | `test_a2_plantillas.py` |
+
+El mismo control del reporte renderizado corre en cada extracción (`calidad-datos` → `control_reporte`, y sección I del reporte).

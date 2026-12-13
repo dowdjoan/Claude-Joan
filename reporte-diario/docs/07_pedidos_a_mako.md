@@ -12,3 +12,6 @@
 10. **Aclarar la semántica** de las etapas internas: `ganado` = «Calificado» (podía pagar y no cerró; no es venta); venta cerrada = al menos un pago; «Cerrados» puede tener oportunidades abiertas; carpeta «Seguimientos» clasificada como descartado.
 11. **Tipo de cambio y moneda original** en pagos/inversión de clientes (hoy se devuelve en USD derivado).
 12. Que el filtro `created_at` de `crm/leads` compare en la zona del negocio (hoy compara el día UTC y difiere del Dashboard en leads cercanos a medianoche).
+13. Que el calendario del CRM (`calendario/llamadas`) cubra una ventana configurable: hoy devuelve solo un rango fijo de fechas, así que las ventanas más largas no son comparables con `metricas_negocio`. Además, el evento de R2 de Cal.com figura sin vincular a una etapa del CRM; confirmar si eso impediría listar R2 en el calendario.
+14. Que `tracking_lead` informe el **visitor ID**, un indicador **autoplay/play propio por lead** y suba el tope de 60 eventos o informe cuántos quedaron fuera.
+15. Que `ingresos` calcule meta_gasto/CAC/ROAS sobre todas las filas y que `outstanding_usd` acepte un tope superior de fecha (hoy no tiene tope y se repite idéntico en todas las ventanas).
