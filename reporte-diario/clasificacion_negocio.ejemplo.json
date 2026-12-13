@@ -1,0 +1,24 @@
+{
+  "version": 1,
+  "descripcion": "EJEMPLO. Copiar como clasificacion_negocio.json (archivo ignorado por git) y completar con los IDs reales de campaña de Meta. Conjuntos y anuncios heredan el negocio de su campaña. Toda campaña que no figure queda como «desconocido»: nunca se asume CI.",
+  "confirmado_por": "pendiente",
+  "campanas": {
+    "111111111111111111": {
+      "negocio": "CI",
+      "nombre_referencia": "(ejemplo) campaña de captación"
+    },
+    "222222222222222222": {
+      "negocio": "P2P",
+      "nombre_referencia": "(ejemplo) campaña de otro negocio"
+    }
+  },
+  "paginas": {
+    "descripcion": "Reglas por dominio/ruta para landing y VSL (MaKo no atribuye visitas a una campaña). Sin regla = desconocido. La página de gracias nunca cuenta como visita elegible.",
+    "gracias": [
+      "/gracias",
+      "/thank-you",
+      "/thanks"
+    ],
+    "reglas": []
+  }
+}
