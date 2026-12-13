@@ -107,7 +107,7 @@ SPECS = {
     "crm_closer":     S("leads", "leads,agendas,asistencias,calificados,cierres,vendido,cobrado", "closer", fecha="agenda", lim=LIMITE_DASH),
     "crm_total_ag":   S("leads", "agendas,asistencias,calificados,cierres,no_show", nivel="kpi", fecha="agenda"),
     "crm_cambios":    S("crm_cambios", "cambios,leads", "campo", lim=LIMITE_DASH),
-    "formularios":    S("formularios", "respuestas,leads", "formulario"),
+    "formularios":    S("formularios", "respuestas,leads", "formulario", nivel="kpi"),
     # --- landing y VSL
     "visitas_total":  S("visitas", "visitas,visitantes", nivel="kpi"),
     "visitas_pagina": S("visitas", "visitas,visitantes", "pagina", lim=LIMITE_DASH),
