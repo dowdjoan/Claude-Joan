@@ -194,7 +194,59 @@ def _imputado(x, d, h):
     return x["monto"] if _en(x["fecha"], d, h) else 0.0
 
 
-def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, costos_completos=False, directos_joan=None, cuotas=None):
+def _sin_duplicados(costos):
+    """Dos filas con el mismo (origen, id_origen) son el mismo gasto: se cuenta una sola vez (la primera)."""
+    vistos, out = set(), []
+    for x in costos:
+        if x.get("id_origen"):
+            k = (x.get("origen") or "otro", x["id_origen"])
+            if k in vistos:
+                continue
+            vistos.add(k)
+        out.append(x)
+    return out
+
+
+def categoria_declarada(decl, categoria, desde, hasta):
+    """¿Eva declaró COMPLETA esta categoría de costos para toda la ventana (período, categoría y fuentes)? -> (bool, motivo).
+    Cargar algunas filas no es declarar: una carga parcial no sustituye a otra fuente."""
+    if not isinstance(decl, dict) or not decl.get("costos_completos"):
+        return False, "sin declaración de costos completos"
+    try:
+        c_d, c_h = date.fromisoformat(str(decl.get("cubre_desde"))), date.fromisoformat(str(decl.get("cubre_hasta")))
+    except ValueError:
+        return False, "la declaración no indica el período"
+    if not (c_d <= desde and hasta <= c_h):
+        return False, f"la declaración cubre {c_d} a {c_h}, que no incluye la ventana {desde} a {hasta}"
+    if categoria not in {str(c).lower() for c in (decl.get("categorias_completas") or [])}:
+        return False, f"la categoría «{categoria}» no figura como completa"
+    if not [f for f in (decl.get("fuentes") or []) if str(f).strip()]:
+        return False, "la declaración no indica fuentes"
+    return True, "categoría declarada completa para la ventana"
+
+
+def publicidad_efectiva(costos, moneda, gasto_meta_usd, desde, hasta, declarada=False):
+    """Fuente única de la inversión publicitaria de una moneda. NUNCA se suman dos fuentes del mismo gasto y una carga parcial de Eva no sustituye a Meta.
+
+    - Eva declarada completa para la ventana (y con filas) -> Eva; Meta queda como contraste.
+    - Si no: Meta (API, solo campañas CI, solo USD) es la base; lo que Eva haya cargado se informa como «carga parcial» y no entra al cálculo.
+    - Sin Meta para esa moneda: Eva, rotulada como parcial/no declarada (es lo único que hay).
+    -> {"valor", "fuente", "eva", "meta", "eva_parcial_no_usada"}"""
+    eva = sum(_imputado(x, desde, hasta) for x in _sin_duplicados(costos) if x["categoria"] == "publicidad" and x["moneda"] == moneda)
+    meta = gasto_meta_usd if (moneda == "USD" and gasto_meta_usd) else None
+    base = {"eva": eva or None, "meta": meta, "eva_parcial_no_usada": None}
+    if eva and declarada:
+        return {**base, "valor": eva, "fuente": "Eva (publicidad declarada completa para la ventana)"}
+    if meta:
+        return {**base, "valor": meta, "fuente": "Meta (API, solo campañas CI)" + ("; la carga de Eva es parcial/no declarada y no sustituye" if eva else ""),
+                "eva_parcial_no_usada": eva or None}
+    if eva:
+        return {**base, "valor": eva, "fuente": "Eva (parcial: sin declaración de publicidad completa y sin Meta para contrastar)"}
+    return {**base, "valor": None, "fuente": "sin dato"}
+
+
+def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, costos_completos=False, directos_joan=None, cuotas=None,
+             publicidad_declarada=False, oportunidades=None):
     """Cálculos por moneda (nunca se mezclan monedas). Cada medida trae su valor o «no calculable» con el motivo.
 
     Flujo (ventana desde-hasta): ventas contratadas, cobrado, costos, nuevos clientes. Saldos (stock a la fecha `hoy`):
@@ -204,7 +256,7 @@ def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, c
     for m in monedas:
         c = [x for x in contratos if x["moneda"] == m]
         p = [x for x in pagos if x["moneda"] == m]
-        k = [x for x in costos if x["moneda"] == m]
+        k = _sin_duplicados([x for x in costos if x["moneda"] == m])
         nuevos = [x for x in c if x["tipo"] == "inicial" and _en(x["fecha_contrato"], desde, hasta)]
         ventas = sum(x["monto_contratado"] for x in c if _en(x["fecha_contrato"], desde, hasta))
         ventas_ini = sum(x["monto_contratado"] for x in nuevos)
@@ -236,12 +288,27 @@ def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, c
         pagados = [x for x in p if x["estado"] == "pagado" and _en(x["fecha_pago"], desde, hasta)]
         con_neto = [x for x in pagados if x.get("monto_neto") is not None or x.get("comision") is not None]
         neto_cobrado = sum((x["monto_neto"] if x.get("monto_neto") is not None else x["monto"] - x["comision"]) for x in con_neto)
-        publicidad = por_cat.get("publicidad")
-        if publicidad is None and gasto_meta_usd and m == "USD":   # fuente única: sin publicidad de Eva se usa la de Meta (nunca las dos)
-            publicidad = gasto_meta_usd
-        calc = dict(por_cat)      # categorías que entran al margen y a la utilidad (incluye la publicidad de Meta si Eva no cargó la suya)
-        if "publicidad" not in calc and publicidad:
-            calc["publicidad"] = publicidad
+        pub_info = publicidad_efectiva(k, m, gasto_meta_usd, desde, hasta, declarada=bool(publicidad_declarada or costos_completos))
+        publicidad = pub_info["valor"]
+        por_cat.pop("publicidad", None)
+        if publicidad:
+            por_cat["publicidad"] = publicidad      # la ÚNICA publicidad que entra al margen, a la utilidad y al CAC
+        calc = dict(por_cat)
+        # cohorte compatible con la atribución: CAC/ROAS de adquisición solo con clientes nuevos que Joan vincula a un anuncio (oportunidad_id → canal «anuncio»)
+        canal_de = {o["oportunidad_id"]: o["canal"] for o in (oportunidades or [])}
+        nuevos_anuncio = [x for x in nuevos if canal_de.get(x.get("oportunidad_id")) == "anuncio"]
+        sin_vinculo = [x for x in nuevos if x.get("oportunidad_id") not in canal_de]
+        ids_coh = {x["contrato_id"] for x in nuevos_anuncio}
+        if oportunidades is None:
+            cac_at = roas_c_coh = roas_cob_coh = NC + " (Joan no cargó oportunidades.csv: no se sabe qué clientes nuevos vienen de anuncios)"
+        elif sin_vinculo:
+            cac_at = roas_c_coh = roas_cob_coh = NC + f" ({len(sin_vinculo)} de {len(nuevos)} clientes nuevos sin oportunidad vinculada: el canal es desconocido)"
+        elif not nuevos_anuncio:
+            cac_at = roas_c_coh = roas_cob_coh = NC + " (ningún cliente nuevo del período viene de anuncios)"
+        else:
+            cac_at = _div(publicidad, len(nuevos_anuncio)) if publicidad is not None else NC
+            roas_c_coh = _div(sum(x["monto_contratado"] for x in nuevos_anuncio), publicidad) if publicidad else NC
+            roas_cob_coh = _div(sum(x["monto"] for x in p if x["estado"] == "pagado" and x["contrato_id"] in ids_coh and (x["fecha_pago"] is None or x["fecha_pago"] <= hoy)), publicidad) if publicidad else NC
         cac_pub = _div(publicidad, len(nuevos)) if nuevos and publicidad is not None else None
         costos_adq = [(publicidad or 0.0) if c_ == "publicidad" else por_cat.get(c_, 0.0) for c_ in ("publicidad", "directo", "fijo", "variable", "comision")]
         cac_full = _div(sum(costos_adq), len(nuevos)) if nuevos and costos_completos else None
@@ -257,7 +324,11 @@ def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, c
             "primer_pago_promedio": (sum(primeros) / len(primeros)) if primeros else NC,
             "saldo_pendiente_total": vencido + futuro, "vencido": vencido, "futuro_programado": futuro,
             "esperado_programado": esperado, "costos_por_categoria": por_cat,
-            "cac_publicitario": cac_pub if cac_pub is not None else NC,
+            "publicidad_usada": publicidad, "publicidad_fuente": pub_info["fuente"], "publicidad_eva_parcial_no_usada": pub_info["eva_parcial_no_usada"],
+            "clientes_nuevos_anuncio": len(nuevos_anuncio) if oportunidades is not None else None, "clientes_nuevos_sin_canal": len(sin_vinculo) if oportunidades is not None else None,
+            "cac_publicitario": cac_pub if cac_pub is not None else NC,          # publicidad ÷ TODOS los clientes nuevos del período (cualquier canal)
+            "cac_publicitario_atribuido": cac_at,                                  # publicidad ÷ clientes nuevos vinculados a anuncios (misma cohorte que el gasto)
+            "roas_contratado_cohorte": roas_c_coh, "roas_cobrado_cohorte": roas_cob_coh,
             "cac_completo": cac_full if cac_full is not None else NC + " (Eva no declaró costos completos o no hay clientes nuevos)",
             "roas_contratado": _div(ventas, publicidad) if publicidad else NC,
             "roas_cobrado": _div(cobrado, publicidad) if publicidad else NC,
@@ -265,8 +336,8 @@ def finanzas(contratos, pagos, costos, desde, hasta, hoy, gasto_meta_usd=None, c
             "utilidad_neta": neto if neto is not None else NC + " (falta declaración de costos completos)",
             "cac_payback_meses": _div(cac_full, margen_cli) if cac_full is not None and margen_cli not in (None, 0) else NC,
         }
-        if gasto_meta_usd is not None and m == "USD" and publicidad is not None:
-            out[m]["diferencia_publicidad_eva_vs_meta"] = round(publicidad - gasto_meta_usd, 2)
+        if gasto_meta_usd is not None and m == "USD" and pub_info["eva"] is not None:
+            out[m]["diferencia_publicidad_eva_vs_meta"] = round(pub_info["eva"] - gasto_meta_usd, 2)
     if len(monedas) > 1:
         out["_aviso"] = "Hay más de una moneda: no se suman ni se convierten sin tabla de tipos de cambio cargada."
     return out
@@ -345,11 +416,12 @@ def leer_declaracion(base):
 
 
 # ----------------------------------------------------------------------------- conciliación Meta · Eva · Joan (sin duplicar costos)
-def conciliar_costos(costos, entregables, gasto_meta_usd, desde, hasta, tolerancia=0.05):
+def conciliar_costos(costos, entregables, gasto_meta_usd, desde, hasta, tolerancia=0.05, publicidad_declarada=False):
     """Reglas (una sola fuente por concepto; nunca se suman dos fuentes del mismo gasto):
 
-    1. PUBLICIDAD: la fuente del cálculo es Eva (`categoria` = publicidad) si cargó filas en la ventana; si no, la API de Meta (solo USD). Meta se muestra como contraste.
-       Una fila de Eva con origen «meta» es el mismo gasto que la API: se cuenta una vez (la de Eva), jamás Meta + Eva.
+    1. PUBLICIDAD: Eva reemplaza a Meta SOLO si declaró la publicidad completa para la ventana (`declaracion.json`). Una carga parcial de Eva no sustituye la inversión
+       recuperada de Meta (que es la base), se informa como contraste y NO se suma. Sin Meta, Eva es la única fuente y se rotula como parcial.
+       Una fila de Eva con origen «meta» es el mismo gasto que la API: se cuenta una vez, jamás Meta + Eva.
     2. COSTO DIRECTO por cliente: si Eva cargó filas `directo` para ese cliente, esa es la fuente; el `costos_directos` de Joan queda como contraste.
        Si Eva no cargó nada para ese cliente y Joan sí, se usa el de Joan (una sola vez) y se rotula como «fuente Joan».
     3. Dos filas con el mismo (origen, id_origen) son el mismo gasto: se cuenta una vez."""
@@ -361,20 +433,20 @@ def conciliar_costos(costos, entregables, gasto_meta_usd, desde, hasta, toleranc
             if k in vistos:
                 out["duplicados_origen"].append({"origen": k[0], "id_origen": k[1], "costo_ids": [vistos[k], x["costo_id"]]})
             vistos.setdefault(k, x["costo_id"])
+    costos = _sin_duplicados(costos)
+    monedas = sorted({x["moneda"] for x in costos if x["categoria"] == "publicidad"} | ({"USD"} if gasto_meta_usd else set()))
     pub = {}
-    for x in costos:
-        if x["categoria"] == "publicidad":
-            v_ = _imputado(x, desde, hasta)
-            if v_:
-                pub[x["moneda"]] = pub.get(x["moneda"], 0.0) + v_
+    for mon in monedas:
+        info = publicidad_efectiva(costos, mon, gasto_meta_usd, desde, hasta, declarada=publicidad_declarada)
+        if info["valor"] is not None:
+            pub[mon] = info
     if pub:
-        out["publicidad"] = {"fuente": "Eva", "por_moneda": pub}
-        if gasto_meta_usd is not None and "USD" in pub and gasto_meta_usd:
-            dif = pub["USD"] - gasto_meta_usd
-            out["publicidad"].update({"meta_usd": gasto_meta_usd, "diferencia_usd": round(dif, 2), "relativa": dif / gasto_meta_usd,
-                                      "coincide": abs(dif) <= tolerancia * gasto_meta_usd})
-    elif gasto_meta_usd is not None:
-        out["publicidad"] = {"fuente": "Meta (Eva no cargó publicidad en la ventana)", "por_moneda": {"USD": gasto_meta_usd}}
+        usd = pub.get("USD")
+        out["publicidad"] = {"fuente": (usd or next(iter(pub.values())))["fuente"], "por_moneda": {m_: i["valor"] for m_, i in pub.items()}}
+        if usd and usd["eva"] is not None and usd["meta"]:
+            dif = usd["eva"] - usd["meta"]
+            out["publicidad"].update({"meta_usd": usd["meta"], "eva_usd": usd["eva"], "diferencia_usd": round(dif, 2), "relativa": dif / usd["meta"],
+                                      "coincide": abs(dif) <= tolerancia * usd["meta"], "eva_parcial_no_usada": usd["eva_parcial_no_usada"]})
     eva_dir = {}
     for x in costos:
         if x["categoria"] == "directo" and x.get("cliente_id"):

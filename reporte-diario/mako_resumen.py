@@ -141,7 +141,7 @@ def calidad_departamentos(s):
         mot.append(f"{s['tracking_recortado']} leads con historial de eventos recortado (60 eventos): primera UTM observable ≠ primera real")
     if not s.get("pre_post_reserva", False):
         est = RESERVAS
-        mot.append("no se separa aún qué interacciones fueron antes o después de la reserva")
+        mot.append("no se separa aún qué interacciones fueron antes o después de la captura de datos")
     out.append(("Atribución", est, "; ".join(mot) or "completa"))
     # Finanzas
     if not s["eva_cargado"]:

@@ -64,3 +64,7 @@ Archivos `tests/test_cierre_*.py` (datos 100% sintéticos; ninguna cifra del neg
 | `test_cierre_resumen.py` | Resumen ejecutivo: base insuficiente (no priorizar +600 % sobre base 4), alertas de calidad separadas de tendencias comerciales, puntaje por departamento. |
 
 Pruebas privadas (no se publican; usan archivos reales del negocio): `tests/privado/`.
+
+## Mantenimiento: pruebas agregadas
+
+`tests/test_mantenimiento.py` (sintético): claves únicas del CSV completo, costo por lead atribuido (cota inferior, tabla truncada ≠ 0), captura vs reserva, series diarias (mismos días, corrección de la fuente, día nuevo, reporte previo sin serie, más días nuevos que días transcurridos), publicidad parcial de Eva vs Meta, cohortes de CAC/ROAS compatibles con la atribución, informe de validación generado y entrega completa del manifiesto. Total de la suite: ver `validacion-AAAA-MM-DD.md` de cada corrida (se mide en el momento).

@@ -27,7 +27,7 @@ Relación: **Cliente ID → Oportunidad ID → Contrato ID → Cuota ID → Pago
 
 ## Conciliación Meta · Eva · Joan (para no duplicar costos)
 
-1. **Publicidad:** una sola fuente. Si Eva carga `publicidad`, esa es la fuente del CAC/ROAS y el gasto de Meta se muestra al lado (se avisa si difiere más de 5 %). Si no la carga, se usa el gasto de Meta (solo USD). Nunca Meta + Eva. Una fila de Eva con `origen` = `meta` es el mismo gasto que la API: va una vez.
+1. **Publicidad:** una sola fuente. La inversión de Meta (solo campañas de CI) es la base; la carga de Eva la **reemplaza solo si `declaracion.json` declara la publicidad completa para la ventana**. Una carga parcial no sustituye a Meta: se muestra como contraste y no se suma. Sin Meta, Eva es la única fuente y se rotula «parcial». Una fila con `origen` = `meta` es el mismo gasto que la API; dos filas con el mismo `origen` + `id_origen` cuentan una sola vez.
 2. **Costos directos por cliente:** si Eva cargó `directo` para ese cliente, esa es la fuente y `costos_directos` de Joan (`entregables.csv`) queda como contraste; si Eva no cargó nada para ese cliente y Joan sí, se usa el de Joan una sola vez, rotulado «fuente Joan».
 3. Dos filas con igual `origen` + `id_origen` son el mismo gasto: se cuenta una vez.
 
@@ -36,6 +36,6 @@ Relación: **Cliente ID → Oportunidad ID → Contrato ID → Cuota ID → Pago
 - Ventas contratadas = Σ `monto_contratado` con `fecha_contrato` en la ventana. Ticket promedio = ventas iniciales ÷ clientes nuevos.
 - Cobrado = Σ pagos `pagado` con `fecha_pago` en la ventana (bruto); se informa aparte el neto de comisiones (solo si todos los pagos lo traen) y los reembolsos.
 - Saldo pendiente = por cuota (con `cuotas.csv`) o Σ `pendiente`; **vencido** = vencimiento anterior a hoy; «Programado a 7/14/30/60 días» = lo programado, no una predicción de cobro.
-- CAC publicitario = publicidad ÷ clientes nuevos. CAC completo = (publicidad+directo+fijo+variable+comision) ÷ clientes nuevos (solo con declaración válida para la ventana).
-- ROAS contratado = ventas ÷ publicidad; ROAS cobrado = cobrado ÷ publicidad. Margen de contribución = cobrado − reembolsos − (directo+variable+comision). Utilidad neta = cobrado − reembolsos − todos los costos salvo transferencias a socios (ambos solo con declaración válida).
+- CAC publicitario = publicidad ÷ **todos** los clientes nuevos del período (cualquier canal). **CAC publicitario atribuido** = publicidad ÷ clientes nuevos cuyo `oportunidad_id` figura en `joan/oportunidades.csv` con canal `anuncio` (misma cohorte que el gasto); si algún cliente nuevo no tiene oportunidad vinculada, queda «no calculable» y dice cuántos faltan. CAC completo = (publicidad+directo+fijo+variable+comision) ÷ clientes nuevos (solo con declaración válida para la ventana).
+- ROAS contratado / cobrado **de flujo** = todo lo contratado / cobrado en el período (cualquier tipo de contrato y canal) ÷ publicidad. **ROAS de cohorte** = solo los clientes nuevos de anuncios: contratado (contratos iniciales) y cobrado (a la fecha de corte, aunque el pago caiga después de la ventana) ÷ publicidad. Margen de contribución = cobrado − reembolsos − (directo+variable+comision). Utilidad neta = cobrado − reembolsos − todos los costos salvo transferencias a socios (ambos solo con declaración válida).
 Cualquier medida sin sus insumos devuelve «no calculable» con el motivo; nunca 0.

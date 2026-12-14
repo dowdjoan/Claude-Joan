@@ -54,25 +54,29 @@ def _ts(x):
     return t if t.tzinfo else t.replace(tzinfo=timezone.utc)
 
 
-def interacciones_vs_reserva(tr, fecha_reserva=None):
-    """Separa las páginas vistas del historial según el momento de captura del lead (`dejo_sus_datos`, con hora) o, si falta, según la fecha de reserva (solo día).
-    -> {"referencia", "previas", "mismo_dia", "posteriores"} con listas de pageviews (ts, c, a, u) ordenadas de la más antigua a la más reciente.
-    Con fecha sola, las del mismo día quedan «mismo día»: el orden dentro del día NO se puede determinar y no se usan para atribuir.
+def interacciones_vs_captura(tr, fecha_alta=None):
+    """Separa las páginas vistas del historial según el momento de CAPTURA de los datos del lead (`dejo_sus_datos`, con hora) o, si falta,
+    según su día de alta (UTC, sin hora). **El momento de la reserva confirmada es otra cosa**: MaKo solo informa su día (`fecha_agenda`) y nunca se usa como corte.
+    -> {"referencia", "previas", "mismo_dia", "posteriores", "determinable", "tipo_referencia"} con listas de pageviews (ts, c, a, u), de la más antigua a la más reciente.
+    Con el día de alta solo, lo del mismo día queda «mismo día»: su orden NO se puede determinar y no se usa para atribuir.
     Sin lista de eventos (extracción anterior) o sin ninguna referencia: no determinable (listas vacías y `referencia` lo dice)."""
     pv = (tr or {}).get("pv_compacto")
     if pv is None:
-        return {"referencia": "no determinable: la extracción no guardó la lista de eventos", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
+        return {"referencia": "no determinable: la extracción no guardó la lista de eventos", "tipo_referencia": "ninguna", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
     pvs = sorted(((_ts(p["ts"]), p) for p in pv if _ts(p["ts"])), key=lambda x: x[0])
     ref = _ts((tr or {}).get("dejo_datos_ts"))
     if ref:
-        return {"referencia": "momento en que el lead dejó sus datos (con hora)", "determinable": True,
+        return {"referencia": "hora exacta en que el lead dejó sus datos (captura; no es el momento de la reserva)", "tipo_referencia": "captura con hora", "determinable": True,
                 "previas": [p for t, p in pvs if t <= ref], "mismo_dia": [], "posteriores": [p for t, p in pvs if t > ref]}
-    if fecha_reserva:
-        d = str(fecha_reserva)[:10]
-        return {"referencia": "solo la fecha de reserva (sin hora): lo del mismo día no se puede ordenar", "determinable": True,
+    if fecha_alta:
+        d = str(fecha_alta)[:10]
+        return {"referencia": "solo el día de alta del lead (sin hora de captura): lo del mismo día no se puede ordenar", "tipo_referencia": "día de alta", "determinable": True,
                 "previas": [p for t, p in pvs if t.date().isoformat() < d], "mismo_dia": [p for t, p in pvs if t.date().isoformat() == d],
                 "posteriores": [p for t, p in pvs if t.date().isoformat() > d]}
-    return {"referencia": "no determinable: ni hora de captura ni fecha de reserva", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
+    return {"referencia": "no determinable: ni hora de captura ni día de alta", "tipo_referencia": "ninguna", "previas": [], "mismo_dia": [], "posteriores": [], "determinable": False}
+
+
+interacciones_vs_reserva = interacciones_vs_captura   # nombre anterior (compatibilidad); el segundo argumento es ahora el día de ALTA, no el de reserva
 
 
 def _utm_de(pv_lista, ultimo):
@@ -94,7 +98,7 @@ def coincidencia(declarado_ad, declarado_camp, tr, inter=None):
         post_ads = {str(p["a"]) for p in inter["posteriores"] + inter["mismo_dia"] if p["u"] and p["a"]}
         if not pri:
             if post_ads:
-                return "las UTM de anuncio son todas posteriores a la reserva (o del mismo día): no explican la adquisición", "sin UTM previa"
+                return "las UTM de anuncio son todas posteriores a la captura de datos (o del mismo día sin hora): no explican la adquisición", "sin UTM previa"
             return "sin UTM de anuncio en los eventos leídos", "sin UTM"
     else:
         ult, pri = (tr.get("utm_ultima") or {}).get("utm"), (tr.get("utm_primera") or {}).get("utm")
@@ -107,7 +111,7 @@ def coincidencia(declarado_ad, declarado_camp, tr, inter=None):
     d = str(declarado_ad)
     solo_post = d in post_ads and d not in ads
     if solo_post:
-        return "el anuncio declarado solo aparece en interacciones posteriores a la reserva: no se atribuye la adquisición", "difiere: solo posterior"
+        return "el anuncio declarado solo aparece en interacciones posteriores a la captura de datos: no se atribuye la adquisición", "difiere: solo posterior"
     if ult and str(ult.get("anuncio_id")) == d:
         return ("coincide con la última UTM previa" + (" (única UTM)" if len(ads) <= 1 else " (hubo otras UTM antes)")), "coincide"
     if pri and str(pri.get("anuncio_id")) == d:
@@ -182,7 +186,7 @@ def leads(D, clasif):
             cat = f"solo campaña {neg}"
         else:
             cat = f"sin anuncio: origen «{origen or 'sin dato'}»"
-        inter = interacciones_vs_reserva(tr, fi.get("fecha_agenda")) if tr.get("visitante") else None
+        inter = interacciones_vs_captura(tr, x.get("alta_utc", x["alta"])) if tr.get("visitante") else None
         texto_coin, clase_coin = coincidencia(aid, cid, tr, inter)
         up, ul = tr.get("utm_primera") or {}, tr.get("utm_ultima") or {}
         upp, ulp = (_utm_de(inter["previas"], False), _utm_de(inter["previas"], True)) if inter and inter["determinable"] else (None, None)
@@ -211,7 +215,7 @@ def leads(D, clasif):
             "interacciones_previas": len(inter["previas"]) if inter and inter["determinable"] else None,
             "interacciones_mismo_dia": len(inter["mismo_dia"]) if inter and inter["determinable"] else None,
             "interacciones_posteriores": len(inter["posteriores"]) if inter and inter["determinable"] else None,
-            "referencia_reserva": inter["referencia"] if inter else None,
+            "referencia_captura": inter["referencia"] if inter else None,
             "anuncios_utm_distintos": len(tr.get("anuncios_utm") or []) if tr.get("visitante") else None,
             "pageviews_fbclid_sin_utm": tr.get("pageviews_con_fbclid_sin_utm"),
             "coincidencia": texto_coin, "coincidencia_clase": clase_coin,
@@ -480,11 +484,11 @@ NO_CALCULABLES = [
 # Nombre lógico de la identidad -> claves de `MET` (incluye los ratios derivados). «NO_TABLERO»: afectan tablas que no son métricas del tablero.
 MAPA_METRICAS = {
     "consultas": [], "guiones": [], "cuotas": [], "leads_sin_atribucion": [],
-    "gasto_ci": ["gasto_ci", "cpc_enlace_ci", "cpm_ci", "costo_vista_meta_ci", "costo_agenda_meta_ci", "costo_lead_atrib_ci", "costo_agenda_atrib_ci"],
+    "gasto_ci": ["gasto_ci", "cpc_enlace_ci", "cpm_ci", "costo_vista_meta_ci", "costo_agenda_meta_ci", "costo_lead_atrib_ci", "costo_lead_cota_inf_ci", "costo_agenda_atrib_ci"],
     "gasto_p2p": ["gasto_p2p"], "gasto_cuenta": ["gasto_cuenta"],
     "leads": ["leads"],
     "calificacion": ["calif_alta", "conv_calif"], "calificado_subconjunto": ["conv_calif"], "asistencia": ["asist_alta", "conv_asist"],
-    "leads_atribuidos": ["leads_atrib_ci", "agendas_atrib_ci", "costo_lead_atrib_ci", "costo_agenda_atrib_ci"],
+    "leads_atribuidos": ["leads_atrib_ci", "agendas_atrib_ci", "leads_sin_campana", "costo_lead_atrib_ci", "costo_lead_cota_inf_ci", "costo_agenda_atrib_ci"],
     "r1_programadas": ["r1_prog", "show_piso", "cobertura_marcado"], "r1_realizadas": ["r1_real", "show_piso", "show_marcadas", "cobertura_marcado"],
     "r1_no_vino": ["r1_noshow", "show_marcadas", "cobertura_marcado"], "r1_sin_marcar": ["r1_sinmarcar"],
     "r2": ["r2_prog", "r2_real"], "pendiente": ["pendiente", "saldo_pendiente_corte"],

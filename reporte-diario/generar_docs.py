@@ -20,6 +20,7 @@ RAZONES = {
     "cpm_ci": ("inversión CI (USD)", "impresiones CI", "×1000"), "costo_vista_meta_ci": ("inversión CI (USD)", "visitas a landing según Meta CI", "×1"),
     "costo_agenda_meta_ci": ("inversión CI (USD)", "eventos AGENDA de Meta CI", "×1"), "play_rate": ("espectadores de VSL", "personas con cualquier evento de VSL", "×100"),
     "tasa_final": ("llegaron al final", "medidos", "×100"), "costo_lead_atrib_ci": ("inversión CI (USD)", "leads atribuidos a campañas CI (por ID)", "×1"),
+    "costo_lead_cota_inf_ci": ("inversión CI (USD)", "leads atribuidos a CI + leads sin campaña", "×1"),
     "costo_agenda_atrib_ci": ("inversión CI (USD)", "agendas de leads atribuidos a campañas CI (por ID)", "×1"),
     "conv_asist": ("asistieron", "agendas (por alta)", "×100"),
     "conv_calif": ("calificados", "asistieron (por alta)", "×100"), "cobertura_marcado": ("R1 realizadas + no-show marcados", "R1 programadas", "×100"),

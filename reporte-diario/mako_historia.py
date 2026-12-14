@@ -238,6 +238,31 @@ def analizar(salidas, hoy, hoy_metricas, hoy_ventanas, hoy_serie, extractor_hoy,
             "candidatos": len(cands), "comparacion": cmp, "extractor_hoy": extractor_hoy}
 
 
+def verificar_series(historia, corte_hoy):
+    """Verifica la comparación de series diarias contra el reporte anterior. -> (estado, texto) con estado «ok», «n/a» o «REVISAR».
+    Esperado: los días que ya estaban se comparan campo a campo (idénticos o «corrección de la fuente»); solo son nuevos los días posteriores al corte anterior."""
+    h = historia or {}
+    if not h.get("comparacion"):
+        return "n/a", "sin reporte previo comparable: la serie diaria no se pudo comparar hoy"
+    sr = h["comparacion"]["serie"]
+    if sr.get("sin_serie_previa"):
+        return "n/a", "el reporte anterior no trae serie diaria (es anterior a V4-cierre): sus días se tratan como información nueva, no como correcciones"
+    corte_prev = (h.get("elegido") or {}).get("corte")
+    if sr["comparadas"] == 0:
+        return "REVISAR", "el reporte anterior trae serie diaria pero ningún día coincide con los de hoy"
+    try:
+        hueco = (date.fromisoformat(str(corte_hoy)) - date.fromisoformat(str(corte_prev))).days
+    except (TypeError, ValueError):
+        hueco = None
+    nuevos = sr["dias_nuevos"]
+    if hueco is not None and len(nuevos) > max(hueco, 0):
+        return "REVISAR", f"hay {len(nuevos)} días nuevos y entre los cortes solo pasaron {hueco}: faltan días en la serie de uno de los dos reportes"
+    if hueco is not None and nuevos and any(d < str(corte_prev) for d in nuevos):
+        return "REVISAR", "hay días «nuevos» que son anteriores al corte previo: el reporte anterior no los tenía"
+    return "ok", (f"{sr['comparadas']} valores de días que ya estaban: {sr['identicas']} idénticos, {len(sr['diferencias'])} corregidos por la fuente; "
+                  f"{len(nuevos)} día(s) nuevo(s) (información posterior al corte anterior, no correcciones)")
+
+
 # ----------------------------------------------------------------------------- versiones (nunca sobrescribir)
 ARCHIVOS_VERSIONABLES = ("reporte-", "resumen-", "kpi-", "datos-", "anuncios-", "oportunidades-", "reuniones-", "clientes-", "finanzas-", "trazabilidad-", "pendientes-",
                          "diccionario-", "calidad-datos-", "cambios-", "manifest-", "historico-")

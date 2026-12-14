@@ -169,15 +169,20 @@ class SinDuplicar(unittest.TestCase):
         self.assertEqual(len(ing["joan/oportunidades"]["filas"]), 3)
         self.assertEqual(len(ing["eva/costos"]["filas"]), 3)
 
-    def test_publicidad_usa_una_sola_fuente_y_muestra_meta_como_contraste(self):
+    def test_publicidad_de_eva_solo_reemplaza_a_meta_si_la_declara_completa(self):
         ing = ING.cargar_todo(base_con_ejemplos())
-        r = ING.conciliar_costos(ing["eva/costos"]["filas"], ing["joan/entregables"]["filas"], 810.0, date(2026, 1, 1), date(2026, 1, 31))
-        self.assertEqual(r["publicidad"]["fuente"], "Eva")
+        d, h = date(2026, 1, 1), date(2026, 1, 31)
+        r = ING.conciliar_costos(ing["eva/costos"]["filas"], ing["joan/entregables"]["filas"], 810.0, d, h, publicidad_declarada=True)
+        self.assertIn("Eva", r["publicidad"]["fuente"])
         self.assertEqual(r["publicidad"]["por_moneda"]["USD"], 800.0)
         self.assertTrue(r["publicidad"]["coincide"])
-        r2 = ING.conciliar_costos(ing["eva/costos"]["filas"], [], 1200.0, date(2026, 1, 1), date(2026, 1, 31))
+        r2 = ING.conciliar_costos(ing["eva/costos"]["filas"], [], 1200.0, d, h, publicidad_declarada=True)
         self.assertFalse(r2["publicidad"]["coincide"])
         self.assertEqual(r2["publicidad"]["por_moneda"]["USD"], 800.0)       # no se suma Meta
+        r3 = ING.conciliar_costos(ing["eva/costos"]["filas"], [], 1200.0, d, h)   # sin declaración: la carga de Eva es parcial y NO sustituye a Meta
+        self.assertIn("Meta", r3["publicidad"]["fuente"])
+        self.assertEqual(r3["publicidad"]["por_moneda"]["USD"], 1200.0)
+        self.assertEqual(r3["publicidad"]["eva_parcial_no_usada"], 800.0)
 
     def test_sin_publicidad_de_eva_se_usa_meta(self):
         r = ING.conciliar_costos([], [], 500.0, date(2026, 1, 1), date(2026, 1, 31))

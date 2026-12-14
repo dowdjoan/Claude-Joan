@@ -32,15 +32,26 @@ python3 -I reporte-diario/mako_extract.py
 
 1. `manifest-AAAA-MM-DD.json`: `estado_extraccion` (`completa`, `parcial` o `fallida`) y `problemas_de_salidas`. **Nunca presentar como completa una extracción parcial**; decir qué consultas quedaron truncadas o con error.
 2. `resumen-AAAA-MM-DD.md`: una página con estado, calidad por departamento, métricas con comparación 7/28 días, incidencias de calidad, tendencias comerciales (separadas), cinco pendientes, datos no disponibles y fuentes por actualizar.
-3. `reporte-AAAA-MM-DD.md`: detalle. Antes de analizar mirar la sección **I (controles automáticos)**: si dice REVISAR, el reporte **no puede declararse consistente** y hay que decirlo; no se declara resuelta ninguna incidencia mientras algún control falle.
+3. `validacion-AAAA-MM-DD.md`: se genera sola en cada corrida (pruebas ejecutadas en ese momento, consultas, cobertura, controles, historial y series diarias). No se edita a mano.
+4. `reporte-AAAA-MM-DD.md`: detalle. Antes de analizar mirar la sección **I (controles automáticos)**: si dice REVISAR, el reporte **no puede declararse consistente** y hay que decirlo; no se declara resuelta ninguna incidencia mientras algún control falle.
 
-## 4. Qué se entrega
+## 4. Qué se entrega (todo lo que figura en el manifiesto)
 
-En el chat: el resumen ejecutivo y, si se pide, el reporte. En la carpeta privada «reportes» de Drive (con el sufijo de la versión) se suben:
+En el chat: el resumen ejecutivo y, si se pide, el reporte. En la carpeta privada «reportes» de Drive se sube **todo lo que lista el manifiesto**, sin elegir a mano:
 
-`reporte`, `resumen`, `kpi`, `datos-completo`, `datos` (json), `anuncios`, `oportunidades`, `reuniones`, `clientes`, `finanzas`, `trazabilidad`, `pendientes`, `diccionario`, `calidad-datos`, `cambios`, `historico`, `manifest` (todos con `-AAAA-MM-DD`). Con esos mismos `kpi-*.csv` y `manifest-*.json` se reconstruye `_historial/` el día siguiente.
+```bash
+python3 -I reporte-diario/mako_entrega.py AAAA-MM-DD --sufijo rev2
+```
 
-**Nunca subir ni compartir:** `raw.json`, `.extraccion.pkl`, `datos.csv` sin fecha, `clasificacion_negocio.json` fuera de la carpeta privada, tokens.
+(Sin `--sufijo` si no existe un archivo con ese nombre en Drive; el conector no sobrescribe, así que si ya hay uno se sube con sufijo `rev2`, `final`, etc.)
+
+- Verifica que **cada** archivo de `manifest-AAAA-MM-DD.json` (`archivos_generados`) exista, no esté vacío y coincida con su huella sha256 (`archivos_detalle`). Termina con código 0 solo si la entrega está **COMPLETA**; si falta algo, lo dice: informarlo y no dar la entrega por hecha.
+- Imprime una línea por archivo con el nombre para Drive y la referencia `sha256:<huella>:<ruta absoluta>` lista para pasar como `base64Content` a `create_file` (con `disableConversionToGoogleType` = true). Subir **todas** las líneas.
+- Los dos marcados `[historial]` (`kpi-` y `manifest-`) son con los que se reconstruye `salidas/_historial/` al día siguiente.
+- Son 18 archivos: `reporte`, `resumen`, `kpi`, `anuncios`, `oportunidades`, `reuniones`, `clientes`, `finanzas`, `trazabilidad`, `pendientes`, `diccionario`, `calidad-datos`, `datos` (json), `datos-completo`, `cambios`, `historico`, `validacion` y `manifest`. El manifiesto también dice `entrega_completa` y `entrega_problemas`.
+- Después de subir, comprobar en Drive que estén los 18 (buscar por la fecha). Faltante = informarlo.
+
+**Nunca subir ni compartir:** `raw.json`, `.extraccion.pkl`, `datos.csv` sin fecha, `clasificacion_negocio.json` fuera de la carpeta privada, tokens. `mako_entrega.py` no los incluye.
 
 ## 5. Si ya hay una corrida del mismo día
 

@@ -860,7 +860,7 @@ def verificar_ratios(metricas, tolerancia=0.011):
 
 def ext_de(clave):
     """Extensión de cada archivo diario con fecha."""
-    return ".md" if clave in ("reporte", "resumen") else ".json" if clave in ("calidad-datos", "datos", "cambios", "manifest", "historico") else ".csv"
+    return ".md" if clave in ("reporte", "resumen", "validacion") else ".json" if clave in ("calidad-datos", "datos", "cambios", "manifest", "historico") else ".csv"
 
 
 def verificar_salidas(carpeta, fecha, requeridos):
@@ -881,4 +881,21 @@ def verificar_salidas(carpeta, fecha, requeridos):
                 problemas.append(f"JSON inválido {ruta.name}")
         elif ext == ".csv" and not ruta.read_text(encoding="utf-8").strip():
             problemas.append(f"CSV sin encabezado {ruta.name}")
+        elif r in ("datos-completo", "kpi"):
+            dup = claves_repetidas_csv(ruta)
+            if dup:
+                problemas.append(f"{ruta.name}: {dup} claves (ventana, fuente, tipo, clave, métrica) repetidas")
     return problemas
+
+
+def claves_repetidas_csv(ruta):
+    """Cantidad de claves (5 primeras columnas) que aparecen más de una vez en un CSV de datos."""
+    import csv as _csv
+    vistas, dup = set(), set()
+    with open(ruta, newline="", encoding="utf-8") as fh:
+        lector = _csv.reader(fh)
+        next(lector, None)
+        for fila in lector:
+            k = tuple(fila[:5])
+            (dup if k in vistas else vistas).add(k)
+    return len(dup)

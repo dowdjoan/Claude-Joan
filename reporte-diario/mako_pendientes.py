@@ -129,8 +129,8 @@ def matriz(D, N):
     elif con_lista:
         e_utm, ev_utm = PARCIAL, f"interacciones separadas en previas/posteriores; {recort} lead(s) con historial recortado a 60 eventos: la primera UTM observada puede no ser la primera real"
     else:
-        e_utm, ev_utm = PARCIAL, "esta corrida no trae la lista de eventos: la UTM no se separa en antes/después de la reserva"
-    A(("cierre", "UTM primera/última observadas y antes/después de la reserva", e_utm, ev_utm, "tracking_lead", "MaKo: ampliar el tope de 60 eventos" if recort else "—"))
+        e_utm, ev_utm = PARCIAL, "esta corrida no trae la lista de eventos: la UTM no se separa en antes/después de la captura de datos"
+    A(("cierre", "UTM primera/última observadas y antes/después de la captura de datos (≠ reserva confirmada)", e_utm, ev_utm, "tracking_lead", "MaKo: ampliar el tope de 60 eventos" if recort else "—"))
     pw = ((getattr(D, "landing", None) or {}).get("por_ventana") or {})
     multi = [w for w, v_ in pw.items() if sum(1 for x in (v_.get("videos") or []) if ((x.get("todos") or {}).get("arrancaron") or 0) > 0) > 1]
     A(("cierre", "VSL: personas únicas entre videos", PARCIAL if multi else RESUELTO,

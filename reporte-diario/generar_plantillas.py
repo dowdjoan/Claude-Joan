@@ -199,8 +199,9 @@ def escribir(destino=None):
                   "```json", json.dumps(DECLARACION_EJEMPLO, ensure_ascii=False, indent=2), "```", "",
                   "Categorías que deben figurar como completas: " + ", ".join(f"`{c}`" for c in ING.CATEGORIAS_COSTO_REQUERIDAS) + ".", "",
                   "## Conciliación Meta · Eva · Joan (para no duplicar costos)", "",
-                  "1. **Publicidad:** una sola fuente. Si cargás filas `publicidad` en `costos.csv`, esa es la fuente del CAC y el ROAS; el gasto que informa Meta se muestra al lado como contraste. "
-                  "Si no cargás publicidad, se usa el gasto de Meta (solo USD). Nunca se suma Meta + Eva. Una fila tuya con `origen` = `meta` es el mismo gasto que informa la API: va una vez.",
+                  "1. **Publicidad:** una sola fuente. La inversión que recupera la API de Meta (solo campañas de CI) es la base. **Tu carga de `publicidad` la reemplaza solo si en `declaracion.json` declarás la publicidad completa para el período** "
+                  "(`costos_completos`, `cubre_desde`/`cubre_hasta`, `publicidad` en `categorias_completas` y `fuentes`). Si cargás solo algunas filas sin esa declaración, se muestran como contraste («carga parcial no usada») y NO sustituyen ni se suman a Meta. "
+                  "Nunca se suma Meta + Eva. Una fila tuya con `origen` = `meta` es el mismo gasto que informa la API: va una vez. Dos filas con el mismo `origen` e `id_origen` cuentan una sola vez.",
                   "2. **Costos directos por cliente:** si cargás filas `directo` para un cliente, esa es la fuente y el `costos_directos` que cargue Joan en `entregables.csv` queda como contraste. "
                   "Si no cargaste nada para ese cliente y Joan sí, se usa el de Joan una sola vez (rotulado «fuente Joan»).",
                   "3. **Mismo gasto, dos filas:** dos filas con igual `origen` + `id_origen` (o igual `costo_id`) son el mismo gasto: se conserva la primera y se informa la repetida.",
