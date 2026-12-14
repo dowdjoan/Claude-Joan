@@ -1,0 +1,2 @@
+cliente_id,servicio,inicio_contrato,inicio_operativo,fin_esperado,responsable,estado,pago_estado,formulario,contrato_firmado,guiones,material_bruto,edicion,campana_activada,primer_lead_calificado,horas_trabajo,costos_directos,moneda,bloqueos,pendientes
+EJ-CLI-001,campañas,2026-01-15,2026-01-25,2026-04-15,EJ-Persona,operaciones,al día,si,si,si,si,no,si,2026-02-02,30,300,USD,,ejemplo: falta edición

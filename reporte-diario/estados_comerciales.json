@@ -1,0 +1,91 @@
+{
+  "version": 1,
+  "estado_de_aprobacion": "Definiciones confirmadas por JuanFran el 2026-12-13: venta cerrada = al menos un pago registrado (suele ser ~50% upfront); «Calificado» = lead que podía pagar y no cerró. El resto del diccionario sigue PENDIENTE de aprobación de Joan.",
+  "estados_separados": [
+    "estado_registrado_mako",
+    "calificacion_comercial",
+    "oferta_presentada",
+    "aceptacion_verificable",
+    "contrato",
+    "primer_pago",
+    "cliente_ganado",
+    "cliente_perdido",
+    "oportunidad_abierta",
+    "postergada",
+    "resultado_desconocido"
+  ],
+  "regla_de_evidencia": {
+    "calificacion_comercial": "registrada en MaKo (campo calificado / etapa Calificado); no implica oferta ni aceptación",
+    "oferta_presentada": "MaKo no tiene campo estructurado: siempre «no registrado» hasta que Joan/Eva lo carguen",
+    "aceptacion_verificable": "no hay campo: «no registrado»",
+    "contrato": "no hay campo: «no registrado»",
+    "primer_pago": "solo «registrado sin corroboración» si MaKo informa un cobro > 0 para el lead",
+    "cliente_ganado": "venta cerrada = ≥1 pago registrado en MaKo (cobrado > 0); pagos fuera de MaKo: pendiente de Eva"
+  },
+  "etapas": {
+    "lead": {
+      "etiqueta_mako": "Lead entrante",
+      "banda": "activo",
+      "estado_comercial_propuesto": "oportunidad_abierta",
+      "nota": "todavía sin reunión"
+    },
+    "agenda": {
+      "etiqueta_mako": "Pre R1",
+      "banda": "activo",
+      "estado_comercial_propuesto": "oportunidad_abierta",
+      "nota": "reunión agendada, aún no realizada"
+    },
+    "ganado": {
+      "etiqueta_mako": "Calificado",
+      "banda": "activo",
+      "estado_comercial_propuesto": "calificacion_comercial_registrada",
+      "nota": "la clave interna se llama `ganado`, pero la etapa es «Calificado» = podía pagar y no cerró: NO es venta cerrada"
+    },
+    "st1": {
+      "etiqueta_mako": "Cerrados",
+      "banda": "activo",
+      "estado_comercial_propuesto": "resultado_desconocido",
+      "nota": "«Cerrados» puede contener oportunidades abiertas; sin pago registrado no se toma como venta"
+    },
+    "st0": {
+      "etiqueta_mako": "Seguimiento LT",
+      "banda": "activo",
+      "estado_comercial_propuesto": "oportunidad_abierta",
+      "nota": "seguimiento de largo plazo"
+    },
+    "manual": {
+      "etiqueta_mako": "Reprogramar",
+      "banda": "nutricion",
+      "estado_comercial_propuesto": "postergada",
+      "nota": "reunión a reprogramar; la reprogramación no deja historial de fechas"
+    },
+    "reactivacion": {
+      "etiqueta_mako": "R2 Agendada",
+      "banda": "nutricion",
+      "estado_comercial_propuesto": "oportunidad_abierta",
+      "nota": "segunda reunión agendada; R2 no es obligatoria"
+    },
+    "perdido": {
+      "etiqueta_mako": "Seguimientos",
+      "banda": "descartado",
+      "estado_comercial_propuesto": "resultado_desconocido",
+      "nota": "MaKo la clasifica como descartado, pero el nombre sugiere seguimiento: no se toma como pérdida definitiva hasta que Joan lo confirme"
+    },
+    "descal": {
+      "etiqueta_mako": "Descalificado",
+      "banda": "descartado",
+      "estado_comercial_propuesto": "resultado_desconocido",
+      "nota": "etapa registrada en MaKo; no se sabe qué regla mueve al lead a ella (puede relacionarse con la asistencia): no se toma como descalificación comercial ni como cliente perdido hasta que Joan lo confirme"
+    },
+    "noresp": {
+      "etiqueta_mako": "No responde",
+      "banda": "descartado",
+      "estado_comercial_propuesto": "resultado_desconocido",
+      "nota": "sin respuesta; no confirma pérdida"
+    }
+  },
+  "definiciones_confirmadas": {
+    "venta_cerrada": "al menos un pago (normalmente la mitad del total, upfront)",
+    "calificado": "lead que cumplía criterios para poder pagar pero no cerró"
+  }
+}

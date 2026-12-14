@@ -1,0 +1,1 @@
+pago_id,contrato_id,fecha_vencimiento,fecha_pago,monto,moneda,tipo,estado,reembolso_monto,cuota_id,pago_parcial,medio_pago,referencia_transaccion,comision,monto_neto,fecha_reembolso

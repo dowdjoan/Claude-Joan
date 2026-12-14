@@ -1,0 +1,4 @@
+oportunidad_id,lead_id,propietario_efectivo,canal,fecha_alta,fecha_agenda,asistencia,calificacion,oferta_presentada,fecha_oferta,oferta_monto,oferta_moneda,condiciones_pago,aceptacion,objecion,estado,motivo_perdida,fecha_ultimo_seguimiento,proxima_accion,fecha_proxima_accion
+EJ-OPO-001,EJ-LEAD-001,EJ-Persona,anuncio,2026-01-02,2026-01-08,asistio,si,si,2026-01-08,2000,USD,"50% al firmar, 50% a 30 días",aceptada,precio,ganada,,2026-01-14,,
+EJ-OPO-002,EJ-LEAD-002,EJ-Persona-2,outbound,2026-01-10,2026-01-15,no_vino,pendiente,no,,,,,sin_oferta,,perdida,ejemplo: no volvió a responder,2026-01-22,,
+EJ-OPO-003,EJ-LEAD-003,EJ-Persona,referido,2026-01-20,2026-01-27,aun_no_ocurrio,pendiente,no,,,,,sin_oferta,,abierta,,2026-01-21,confirmar reunión,2026-01-26

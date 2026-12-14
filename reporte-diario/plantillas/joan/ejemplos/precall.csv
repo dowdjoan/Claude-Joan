@@ -1,0 +1,3 @@
+precall_id,oportunidad_id,fecha_precall,realizado,responsable,resultado,motivo,fecha_r1_programada
+EJ-PRE-001,EJ-OPO-001,2026-01-07,si,EJ-Persona,apto,,2026-01-08
+EJ-PRE-002,EJ-OPO-002,,no,EJ-Persona-2,sin_respuesta,ejemplo: no atendió,2026-01-15

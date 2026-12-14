@@ -1,0 +1,4 @@
+cliente_id,contrato_id,hito,fecha_planificada,fecha_real,estado,responsable,bloqueo
+EJ-CLI-001,EJ-CTR-001,contrato_firmado,2026-01-16,2026-01-15,hecho,EJ-Persona,
+EJ-CLI-001,EJ-CTR-001,edicion,2026-01-30,,bloqueado,EJ-Persona,ejemplo: falta material bruto
+EJ-CLI-001,EJ-CTR-001,campana_activada,2026-01-25,2026-01-27,hecho,EJ-Persona,

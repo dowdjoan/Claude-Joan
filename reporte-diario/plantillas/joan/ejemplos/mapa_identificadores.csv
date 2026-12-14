@@ -1,0 +1,4 @@
+lead_id,oportunidad_id,cliente_id,contrato_id,propietario_efectivo,vigente_desde,vigente_hasta,fuente_mapeo
+EJ-LEAD-001,EJ-OPO-001,EJ-CLI-001,EJ-CTR-001,EJ-Persona,2026-01-02,,ejemplo: CRM
+EJ-LEAD-002,EJ-OPO-002,EJ-CLI-002,EJ-CTR-003,EJ-Persona-2,2026-01-10,,ejemplo: CRM
+EJ-LEAD-003,EJ-OPO-003,,,EJ-Persona,2026-01-20,,"ejemplo: oportunidad abierta, todavía sin cliente ni contrato"

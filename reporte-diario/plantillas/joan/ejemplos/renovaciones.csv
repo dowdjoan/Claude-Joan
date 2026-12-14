@@ -1,0 +1,2 @@
+cliente_id,tipo_contrato,fecha_inicio,fecha_fin,elegible_renovacion,renovacion_presentada,renovacion_aceptada,renovacion_cobrada,mrr,moneda,motivo_cancelacion,pausa_estacional,contrato_id,renovacion_contrato_id,fecha_presentacion,fecha_aceptacion,fecha_pago,vigencia_desde,vigencia_hasta
+EJ-CLI-001,plazo_fijo,2026-01-15,2026-04-15,si,si,si,si,,,,no,EJ-CTR-001,EJ-CTR-002,2026-04-05,2026-04-12,2026-04-20,2026-04-20,2026-07-20
